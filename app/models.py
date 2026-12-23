@@ -1,0 +1,276 @@
+import enum
+import uuid
+from datetime import datetime, time
+from decimal import Decimal
+
+from sqlalchemy import (
+    CheckConstraint, DateTime, Enum, ForeignKey, Index, MetaData, Numeric, SmallInteger,
+    String, Text, Time, UniqueConstraint, func, text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(column_0_N_label)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+    type_annotation_map = {
+        datetime: DateTime(timezone=True),
+        Decimal: Numeric(10, 2),
+        list[str]: ARRAY(Text),
+    }
+
+
+class Diet(str, enum.Enum):
+    """What a user eats."""
+
+    VEG = "veg"
+    JAIN = "jain"
+    EGGETARIAN = "eggetarian"
+    NONVEG = "nonveg"
+
+
+class FoodType(str, enum.Enum):
+    """What a dish is."""
+
+    VEG = "veg"
+    EGG = "egg"
+    NONVEG = "nonveg"
+
+
+# The only allergens the dataset records. "fish", for example, is not one of them.
+ALLERGENS = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
+_KNOWN_ALLERGENS = "allergens <@ ARRAY[{}]::text[]".format(", ".join(f"'{a}'" for a in ALLERGENS))
+
+
+class OrderStatus(str, enum.Enum):
+    PLACED = "PLACED"
+    ACCEPTED = "ACCEPTED"
+    PREPARING = "PREPARING"
+    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
+    DELIVERED = "DELIVERED"
+    CANCELLED = "CANCELLED"
+
+
+def _enum(cls: type[enum.Enum], name: str) -> Enum:
+    # Stored as text plus a CHECK, which is easier to migrate than a native Postgres enum.
+    return Enum(
+        cls, name=name, native_enum=False, create_constraint=True, length=20,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True)  # always lower case
+    password_hash: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(String(100))
+    address: Mapped[str | None] = mapped_column(String(300))
+    city: Mapped[str | None] = mapped_column(String(60))
+    lat: Mapped[float | None]
+    lng: Mapped[float | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    diet_preference: Mapped["DietPreference | None"] = relationship(back_populates="user")
+
+
+class DietPreference(Base):
+    __tablename__ = "diet_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    diet: Mapped[Diet] = mapped_column(_enum(Diet, "diet"))
+    allergens: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
+    default_budget: Mapped[Decimal | None]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    user: Mapped[User] = relationship(back_populates="diet_preference")
+
+    __table_args__ = (
+        CheckConstraint("default_budget > 0", name="budget_positive"),
+        CheckConstraint(_KNOWN_ALLERGENS, name="known_allergens"),
+    )
+
+
+class Restaurant(Base):
+    __tablename__ = "restaurants"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # id from the dataset
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, server_default="")  # untrusted text
+    city: Mapped[str] = mapped_column(String(60))
+    lat: Mapped[float]
+    lng: Mapped[float]
+    cuisine: Mapped[str] = mapped_column(String(60))
+    price_band: Mapped[int] = mapped_column(SmallInteger)
+    rating: Mapped[Decimal] = mapped_column(Numeric(2, 1))
+    timezone: Mapped[str] = mapped_column(String(50), server_default="Asia/Kolkata")
+    # The dataset's is_open flag: false means closed whatever the opening hours say.
+    accepting_orders: Mapped[bool] = mapped_column(server_default=text("true"))
+
+    opening_hours: Mapped[list["OpeningHours"]] = relationship(
+        back_populates="restaurant", order_by="(OpeningHours.day_of_week, OpeningHours.opens_at)"
+    )
+    dishes: Mapped[list["Dish"]] = relationship(back_populates="restaurant")
+
+    __table_args__ = (
+        CheckConstraint("rating BETWEEN 0 AND 5", name="rating_range"),
+        CheckConstraint("price_band BETWEEN 1 AND 4", name="price_band_range"),
+        Index(None, "city", "rating"),
+        Index(None, "cuisine"),
+    )
+
+
+class OpeningHours(Base):
+    """One opening window. closes_at <= opens_at means it closes the next day."""
+
+    __tablename__ = "opening_hours"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id", ondelete="CASCADE"))
+    day_of_week: Mapped[int] = mapped_column(SmallInteger)  # 0 = Monday
+    opens_at: Mapped[time] = mapped_column(Time)
+    closes_at: Mapped[time] = mapped_column(Time)
+
+    restaurant: Mapped[Restaurant] = relationship(back_populates="opening_hours")
+
+    __table_args__ = (
+        CheckConstraint("day_of_week BETWEEN 0 AND 6", name="day_range"),
+        UniqueConstraint("restaurant_id", "day_of_week", "opens_at"),
+    )
+
+
+class Dish(Base):
+    __tablename__ = "dishes"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # id from the dataset
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, server_default="")  # untrusted text
+    category: Mapped[str] = mapped_column(String(80))  # not in the dataset, see scripts/seed.py
+    food_type: Mapped[FoodType] = mapped_column(_enum(FoodType, "food_type"))
+    jain_friendly: Mapped[bool]
+    spice_level: Mapped[int] = mapped_column(SmallInteger)
+    allergens: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
+    price: Mapped[Decimal]
+    prep_minutes: Mapped[int] = mapped_column(SmallInteger)
+    rating: Mapped[Decimal | None] = mapped_column(Numeric(2, 1))
+    is_available: Mapped[bool] = mapped_column(server_default=text("true"))
+
+    restaurant: Mapped[Restaurant] = relationship(back_populates="dishes")
+
+    __table_args__ = (
+        CheckConstraint(_KNOWN_ALLERGENS, name="known_allergens"),
+        CheckConstraint("price > 0", name="price_positive"),
+        CheckConstraint("prep_minutes >= 0", name="prep_not_negative"),
+        CheckConstraint("spice_level BETWEEN 0 AND 5", name="spice_range"),
+        CheckConstraint("rating BETWEEN 0 AND 5", name="rating_range"),
+        Index(None, "restaurant_id", "category"),
+        Index(None, "price"),
+    )
+
+
+class Cart(Base):
+    __tablename__ = "carts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # unique = one cart per user, enforced by the database
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    # Null only while the cart is empty. This single column is the one-restaurant rule.
+    restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    restaurant: Mapped[Restaurant | None] = relationship()
+    items: Mapped[list["CartItem"]] = relationship(
+        back_populates="cart", cascade="all, delete-orphan", order_by="CartItem.id"
+    )
+
+
+class CartItem(Base):
+    __tablename__ = "cart_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cart_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"))
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    quantity: Mapped[int] = mapped_column(SmallInteger)
+
+    cart: Mapped[Cart] = relationship(back_populates="items")
+    dish: Mapped[Dish] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("cart_id", "dish_id"),
+        CheckConstraint("quantity BETWEEN 1 AND 20", name="quantity_range"),
+    )
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus, "order_status"))
+    total: Mapped[Decimal]
+    delivery_address: Mapped[str] = mapped_column(String(300))
+    eta_minutes: Mapped[int | None] = mapped_column(SmallInteger)
+    placed_at: Mapped[datetime]
+    status_updated_at: Mapped[datetime]
+
+    restaurant: Mapped[Restaurant] = relationship()
+    items: Mapped[list["OrderItem"]] = relationship(
+        cascade="all, delete-orphan", order_by="OrderItem.id"
+    )
+    history: Mapped[list["OrderStatusHistory"]] = relationship(
+        cascade="all, delete-orphan", order_by="OrderStatusHistory.id"
+    )
+
+    __table_args__ = (
+        Index(None, "user_id", "placed_at"),
+        # The simulator only looks for orders that are still moving.
+        Index(
+            "ix_orders_active", "status_updated_at",
+            postgresql_where=text("status NOT IN ('DELIVERED', 'CANCELLED')"),
+        ),
+    )
+
+
+class OrderItem(Base):
+    """Name and price are copied, so later menu changes never rewrite an old order."""
+
+    __tablename__ = "order_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    dish_name: Mapped[str] = mapped_column(String(200))
+    unit_price: Mapped[Decimal]
+    quantity: Mapped[int] = mapped_column(SmallInteger)
+
+    __table_args__ = (CheckConstraint("quantity > 0", name="quantity_positive"),)
+
+
+class OrderStatusHistory(Base):
+    __tablename__ = "order_status_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    from_status: Mapped[OrderStatus | None] = mapped_column(_enum(OrderStatus, "from_status"))
+    to_status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus, "to_status"))
+    changed_by: Mapped[str] = mapped_column(String(20))  # user | simulator
+    changed_at: Mapped[datetime]
