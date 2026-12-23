@@ -11,11 +11,22 @@ Stack: Python 3.12+ (built on 3.13), FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 
 You need Python and a PostgreSQL 16 server. `docker compose up -d` starts one with both databases.
 Without Docker, create the databases `twiggy` and `twiggy_test`, owned by a user `twiggy`.
 
+### Quick Start (Windows)
+```powershell
+.\setup.ps1                        # one-time setup: creates .env, installs deps, runs migrations, seeds data
+.\start.ps1                        # starts the server at http://127.0.0.1:8000/docs
+```
+
+### Manual Setup
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
 cp .env.example .env               # then put a random value in JWT_SECRET, see the comment there
+
+# Windows only: if you have a system DATABASE_URL that conflicts, load Twiggy's .env first:
+. .\load_env.ps1                   # PowerShell: dot-sources the script to set environment variables
+
 alembic upgrade head               # create the tables
 python -m scripts.seed             # load 120 restaurants and 3,000 dishes, safe to repeat
                                    # reads JSON; add --format csv for the CSV files
@@ -25,6 +36,9 @@ uvicorn app.main:app --reload      # http://127.0.0.1:8000/docs
 ## Check it
 
 ```bash
+# Windows: load Twiggy's environment first if needed
+. .\load_env.ps1
+
 pytest                             # uses TEST_DATABASE_URL and empties that database
 python -m scripts.smoke            # real requests against the running server
 ```
@@ -48,6 +62,7 @@ tests/             run on a real Postgres database
 
 ## Rules worth knowing
 
+- **Windows users with conflicting DATABASE_URL**: If you have another project's DATABASE_URL in your system environment, use `. .\load_env.ps1` before running commands, or use `.\start.ps1` which handles this automatically.
 - A restaurant is open when the dataset's `is_open` flag is true **and** the local time is inside
   its opening hours. `app/services/hours.py` is the only place that decides this.
 - Statuses: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. A user can cancel until
