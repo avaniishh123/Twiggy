@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/bricolage-grotesque";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Banana-leaf green for actions, marigold for ratings and things that wait, chili for problems. */
+:root {
+  --background: #f7f9f5;
+  --surface: #ffffff;
+  --muted: #edf1ea;
+  --foreground: #16211a;
+  --subtle: #5a675e;
+  --line: #dce3d9;
+  --primary: #0b6b47;
+  --primary-hover: #09583a;
+  --on-primary: #ffffff;
+  --leaf: #e1f0e6;
+  --marigold: #9a5b00;
+  --marigold-soft: #fdf0d3;
+  --chili: #b42a1c;
+  --chili-soft: #fce9e5;
+  color-scheme: light;
+}
+.dark {
+  --background: #0f1512;
+  --surface: #171f1a;
+  --muted: #202a24;
+  --foreground: #ebf1ec;
+  --subtle: #a0aea4;
+  --line: #2b3730;
+  --primary: #57c795;
+  --primary-hover: #74d6a9;
+  --on-primary: #07261a;
+  --leaf: #1b3a2b;
+  --marigold: #f2bd57;
+  --marigold-soft: #3a2d12;
+  --chili: #ff9a8a;
+  --chili-soft: #40201b;
+  color-scheme: dark;
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-foreground: var(--foreground);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-leaf: var(--leaf);
+  --color-marigold: var(--marigold);
+  --color-marigold-soft: var(--marigold-soft);
+  --color-chili: var(--chili);
+  --color-chili-soft: var(--chili-soft);
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+}
+@layer base {
+  * { border-color: var(--line); }
+  body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+}
+.tabular { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

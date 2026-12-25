@@ -10,3 +10,9 @@ temp_db_check.py
 *.pyd
 .DS_Store
 Thumbs.db
+
+# Genie
+genie/node_modules/
+genie/.next/
+genie/next-env.d.ts
+*.tsbuildinfo
