@@ -4,10 +4,11 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint, DateTime, Enum, ForeignKey, Index, MetaData, Numeric, SmallInteger,
     String, Text, Time, UniqueConstraint, func, text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.config import get_settings
@@ -323,3 +324,21 @@ class OrderConfirmation(Base):
     __table_args__ = (
         CheckConstraint("(consumed_at IS NULL) = (order_id IS NULL)", name="consumed_with_order"),
     )
+
+
+class Conversation(Base):
+    """One chat with Genie. Confirmation ids are never stored here."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(120))
+    messages: Mapped[list] = mapped_column(JSONB)  # what the person sees
+    # What the language model gets. json and not jsonb, because the order of the keys must stay the same
+    transcript: Mapped[list] = mapped_column(JSON)
+    version: Mapped[int] = mapped_column(default=1)  # goes up with every save
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (Index(None, "user_id", "updated_at"),)

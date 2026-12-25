@@ -71,6 +71,7 @@ const CartReply = Bill.extend({
   restaurant_name: z.string().nullable(),
   restaurant_is_open: z.boolean().nullable(),
   items: z.array(CartLine),
+  eta_minutes: z.number().nullable(),
   budget: z.number().nullable(),
   warnings: z.array(z.string()),
 });

@@ -52,7 +52,8 @@ test("9. dishes that break the diet are refused", async () => {
 
 test("10. an empty cart", async () => {
   expect(await (await t.user()).ok("view_cart")).toEqual({
-    restaurant: null, items: [], subtotal: 0, taxes: 0, delivery_fee: 0, final_total: 0, budget: null, warnings: [],
+    restaurant: null, items: [], subtotal: 0, taxes: 0, delivery_fee: 0, final_total: 0,
+    estimated_delivery_minutes: null, budget: null, warnings: [],
   });
 });
 

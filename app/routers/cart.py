@@ -8,6 +8,7 @@ from app.models import Cart, CartItem, Restaurant, User
 from app.schemas import CartItemAdd, CartItemOut, CartItemUpdate, CartOut
 from app.services import cart as service
 from app.services.cart import CartMode
+from app.services.eta import order_eta
 from app.services.guardrails import Restrictions
 from app.services.hours import is_open_at
 from app.services.pricing import quote
@@ -33,7 +34,11 @@ def _view(db: Session, user: User, now, cart: Cart | None) -> CartOut:
             select(is_open_at(now)).where(Restaurant.id == restaurant.id)
         ) if restaurant else None,
         items=items, subtotal=bill.subtotal, taxes=bill.taxes, delivery_fee=bill.delivery_fee,
-        total=bill.total, budget=service.budget_of(cart, Restrictions.of(user)),
+        total=bill.total,
+        eta_minutes=order_eta(
+            db, user, restaurant.id, max(i.dish.prep_minutes for i in cart.items)
+        ) if restaurant else None,
+        budget=service.budget_of(cart, Restrictions.of(user)),
         warnings=service.warnings_for(user, restaurant),
     )
 

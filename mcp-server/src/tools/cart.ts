@@ -18,6 +18,7 @@ const toCart = (cart: ApiCart): z.input<typeof CartOutput> => ({
   taxes: cart.taxes,
   delivery_fee: cart.delivery_fee,
   final_total: cart.total,
+  estimated_delivery_minutes: cart.eta_minutes,
   budget: cart.budget,
   warnings: cart.warnings,
 });

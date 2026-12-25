@@ -100,6 +100,7 @@ export const CartOutput = Bill.extend({
     .nullable()
     .describe("null when the cart is empty"),
   items: z.array(Line.extend({ is_available: z.boolean() })),
+  estimated_delivery_minutes: z.number().int().nullable().describe("If it were ordered now"),
   budget: money.nullable().describe("The budget that applies to this cart"),
   warnings,
 });

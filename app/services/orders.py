@@ -16,7 +16,7 @@ from app.models import (
     User,
 )
 from app.services.cart import budget_of, cart_quote, empty, lock_cart, warnings_for
-from app.services.eta import delivery_point, distance_km, eta_minutes
+from app.services.eta import order_eta
 from app.services.guardrails import Restrictions, check_budget
 from app.services.hours import check_open
 from app.services.pricing import Quote
@@ -135,13 +135,7 @@ def _check_cart(
     bill = cart_quote(cart)
     check_budget(bill.total, budget_of(cart, limits))
 
-    eta = None
-    if point := delivery_point(user):
-        prep = max(d.prep_minutes for d in dishes)
-        eta = db.scalar(
-            select(eta_minutes(prep, distance_km(point[0], point[1])))
-            .where(Restaurant.id == restaurant.id)
-        )
+    eta = order_eta(db, user, restaurant.id, max(d.prep_minutes for d in dishes))
     return CheckedCart(cart, bill, user.address, eta)
 
 

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, time
 from decimal import Decimal
-from typing import Annotated, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import (
     AfterValidator, BaseModel, BeforeValidator, ConfigDict, EmailStr, Field,
@@ -245,6 +245,7 @@ class CartOut(BaseModel):
     taxes: Money
     delivery_fee: Money
     total: Money
+    eta_minutes: int | None = Field(description="If it were ordered now")
     budget: Money | None
     warnings: list[str]
 
@@ -314,3 +315,27 @@ class OrderOut(OrderSummary):
     delivery_address: str
     items: list[OrderItemOut]
     history: list[StatusChangeOut]
+
+
+# ---------- conversations with Genie ----------
+class ConversationIn(In):
+    title: Text = Field(max_length=120)
+
+
+class ConversationSave(In):
+    version: int = Field(ge=1, description="The version you read. A newer one gives 409")
+    title: Text = Field(max_length=120)
+    messages: list[dict[str, Any]] = Field(max_length=2000)
+    transcript: list[dict[str, Any]] = Field(max_length=5000)
+
+
+class ConversationSummary(Out):
+    id: uuid.UUID
+    title: str
+    version: int
+    updated_at: datetime
+
+
+class ConversationOut(ConversationSummary):
+    messages: list[dict[str, Any]]
+    transcript: list[dict[str, Any]]

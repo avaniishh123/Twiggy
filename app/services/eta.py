@@ -1,6 +1,7 @@
 """ETA = prep time + travel time, where travel = distance * road factor / speed."""
 
-from sqlalchemy import ColumnElement, Integer, cast, func
+from sqlalchemy import ColumnElement, Integer, cast, func, select
+from sqlalchemy.orm import Session
 
 from app.cities import CITY_CENTRES, find_city
 from app.config import get_settings
@@ -28,3 +29,14 @@ def distance_km(lat: float, lng: float) -> ColumnElement[float]:
 def eta_minutes(prep: ColumnElement[int], distance: ColumnElement[float]) -> ColumnElement[int]:
     s = get_settings()
     return cast(func.ceil(prep + distance * (s.road_factor * 60 / s.avg_speed_kmph)), Integer)
+
+
+def order_eta(db: Session, user: User, restaurant_id: str, prep_minutes: int) -> int | None:
+    """Minutes until this order arrives. None when we do not know where the user is."""
+    point = delivery_point(user)
+    if point is None:
+        return None
+    return db.scalar(
+        select(eta_minutes(prep_minutes, distance_km(point[0], point[1])))
+        .where(Restaurant.id == restaurant_id)
+    )
