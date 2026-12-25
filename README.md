@@ -1,17 +1,18 @@
 # Twiggy
 
-Food ordering for AI assistants. A person can say "something spicy under ₹300, no peanuts, I'm
-vegetarian" in any MCP client, and Twiggy finds it, checks it and orders it, but only after they say
-yes.
+Food ordering by conversation. A person tells Genie "something spicy under ₹300, no peanuts, I'm
+vegetarian", and Genie finds it, checks it and orders it, but only after they confirm. The same tools
+work in any other MCP client.
 
 | Part | Where | Stack | Status |
 | --- | --- | --- | --- |
 | Commerce API | `app/` | Python, FastAPI, SQLAlchemy, PostgreSQL | Day 1, extended on Day 2 |
 | MCP server | `mcp-server/` | TypeScript, Node.js, official MCP SDK v2, Zod | Day 2 |
-| Genie web agent, evals | | | not built yet |
+| Genie web agent | `genie/` | TypeScript, Next.js, Tailwind, Claude API | Day 3 |
 
 ```
-MCP client ──POST /mcp, bearer token──▶ MCP server :3333 ──same token──▶ Commerce API :8000 ──▶ PostgreSQL
+Browser ──▶ Genie :3000 ──POST /mcp, bearer token──▶ MCP server :3333 ──same token──▶ Commerce API :8000 ──▶ PostgreSQL
+                 └──▶ Claude API
 ```
 
 The MCP server translates and the Commerce API decides. Every diet, allergen, budget and confirmation
@@ -29,9 +30,18 @@ You need Python 3.11 or newer, Node.js 22.23.4 or newer, and PostgreSQL 16 or ne
 cd mcp-server
 npm ci
 npm run build
+
+# Genie
+cd ..\genie
+npm ci
+npm run build
 ```
 
-If you already had the Day 1 version, update the database once. Existing users and orders are kept:
+Then put your Claude API key in `.env`, as `ANTHROPIC_API_KEY=...`. Create one in the
+[Claude Console](https://platform.claude.com/settings/keys). The account needs credit. The default model,
+Claude Opus 5.6, also needs an organization with 30-day data retention.
+
+If you already had an earlier version, update the database once. Existing users and orders are kept:
 
 ```powershell
 . .\load_env.ps1
@@ -58,7 +68,7 @@ Docker, create both yourself and put their addresses in `.env`.
 
 ## Run
 
-Two terminals:
+Three terminals:
 
 ```powershell
 .\start.ps1                        # Commerce API, http://127.0.0.1:8000/docs
@@ -69,11 +79,31 @@ cd mcp-server
 npm start                          # MCP server, http://127.0.0.1:3333/mcp
 ```
 
-`http://127.0.0.1:3333/health` answers `{"status":"ok"}` when both are up.
+```powershell
+cd genie
+npm start                          # Genie, http://localhost:3000
+```
+
+`http://localhost:3000/api/health` answers `{"status":"ok"}` when all three are up and a key is set. For
+work on Genie itself, `npm run dev` reloads after every change.
+
+## Genie
+
+- **Chat** with streamed answers, dish and restaurant cards, and a trace of every tool call: name, input,
+  status, duration and result.
+- **Cart** on the right (or behind the cart button on a phone). It always shows the backend's cart.
+- **Ordering:** Genie shows a preview, and the person presses **Confirm order** or types "confirm". "Looks
+  nice" does not count. Above ₹2,000 there is a second question for the exact amount. A changed cart or an
+  expired preview starts again with a new preview.
+- **Order tracking** with the real status, refreshed every 10 seconds while the order moves.
+- **Account:** sign up, address and city, diet, allergies, budget, order history, saved conversations.
+
+To try it without signing up, set `GENIE_EVAL_LOGIN=true` in `.env`, restart Genie and open **Test
+profile** on the sign-in page.
 
 ## Settings
 
-Both parts read the one `.env` file. [.env.example](.env.example) lists every setting with its default.
+All three parts read the one `.env` file. [.env.example](.env.example) lists every setting with its default.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -90,6 +120,12 @@ Both parts read the one `.env` file. [.env.example](.env.example) lists every se
 | `MCP_HOST`, `MCP_PORT` | 127.0.0.1, 3333 | Where the MCP server listens |
 | `MCP_ALLOWED_HOSTS` | empty | Public host names of the MCP server. localhost always works |
 | `MCP_ALLOWED_ORIGINS` | empty | Host names of web pages that may call it from a browser |
+| `ANTHROPIC_API_KEY` | none, required for Genie | Read on the server only, never sent to the browser |
+| `GENIE_MODEL`, `GENIE_EFFORT` | claude-opus-5-6, medium | Also `claude-opus-5-5`, `claude-sonnet-5-6`; `low`, `high` |
+| `GENIE_AI_TIMEOUT_MS`, `GENIE_AI_MAX_RETRIES` | 120000, 3 | For each Claude API request |
+| `GENIE_TURNS_PER_MINUTE` | 20 | Messages per user |
+| `GENIE_EVAL_LOGIN` | false | Test profiles on the sign-in page |
+| `MCP_URL` | http://127.0.0.1:3333/mcp | Where Genie finds the MCP server |
 | `MCP_SESSION_IDLE_MINUTES`, `MCP_MAX_SESSIONS` | 30, 1000 | Limits for open sessions |
 
 To put the MCP server on the internet, set `MCP_HOST=0.0.0.0` and add its public host name to
@@ -240,21 +276,58 @@ token could have skipped the confirmation by calling the API directly.
 
 ```powershell
 . .\load_env.ps1
-.venv\Scripts\python -m pytest     # 140 tests of the API and its rules
+.venv\Scripts\python -m pytest     # 145 tests of the API and its rules
 cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
+cd ..\genie
+npm test                           # builds, then 117 tests. Needs mcp-server built
+npm run typecheck
 ```
 
-Both use `TEST_DATABASE_URL` and empty it, so run them one after the other. `npm test` starts its own
+Genie's tests use the real API, database and MCP server. Only the language model is replaced, by a small
+server that speaks the Claude API's protocol, so they are free and need no key.
+
+All three use `TEST_DATABASE_URL` and empty it, so run them one after the other. `npm test` starts its own
 API and opens the test restaurants around the clock, so it passes at any hour. With the API running,
 `.venv\Scripts\python -m scripts.smoke` sends real requests and waits for a delivery (about 2 minutes,
 only while restaurants are open).
 
+## Evaluation
+
+```powershell
+cd genie
+npm run build
+npm run eval                       # 40 intents and 15 safety scenarios, with the real Claude API
+npm run eval -- I1 S6              # only these, saves nothing
+```
+
+It needs `ANTHROPIC_API_KEY` with credit, and it costs money. It starts its own servers on the test
+database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key or the
+credit is missing it stops and saves nothing.
+
+**Not run yet with the real model**, because the API account had no credit. There are no results to show.
+
+## Deploy
+
+`docker-compose.prod.yml` starts everything on one server, with test logins and manual order steps turned
+off. **It has not been run yet**, because no Docker was available: only its syntax and Genie's standalone
+build were checked. Twiggy is not deployed anywhere.
+
+1. Set `POSTGRES_PASSWORD`, `JWT_SECRET` and `ANTHROPIC_API_KEY` in `.env` on the server.
+2. `docker compose -f docker-compose.prod.yml up -d --build`
+3. Put a proxy with HTTPS in front of port 3000. It must set `X-Forwarded-Proto` and not buffer responses.
+
+Browsers only talk to Genie's own address, so CORS stays closed. Logs are JSON lines without tokens,
+addresses or messages. An error monitor can collect them, or be called from `genie/src/instrumentation.ts`.
+
 ## Known limitations
 
-- **The server cannot see the user's yes.** It guarantees that a preview was made, that nothing changed
-  and that a high-value order took two rounds. Asking the person is still the agent's job.
+- **Other MCP clients:** the API cannot see the user's yes. It guarantees that a preview was made, that
+  nothing changed and that a high-value order took two rounds. Genie adds the check of the yes itself.
+- **One Genie process.** Previews that wait for a yes and the message limit live in its memory. After a
+  restart the person gets a new preview.
+- Typed confirmations are understood in English and a few Hindi words. The button always works.
 - **Opening hours are real.** Restaurants are closed between 02:00 and 10:00 IST, so ordering fails then.
 - **Any city can be ordered from.** A cart from another city gets a warning and an honest, very long
   delivery time, but is not refused.
@@ -262,6 +335,6 @@ only while restaurants are open).
   Travel is straight-line distance × 1.3 at 20 km/h.
 - The dataset has no taxes, fees or stock counts. Unknown allergens do not occur in it either, but the
   rule for them is built and tested.
-- No rate limiting and no way to revoke a single token. `POST /api/eval/token` lets anyone create test
+- No rate limiting outside Genie, and no way to revoke a single token. `POST /api/eval/token` lets anyone create test
   users, so turn it off after the evaluation.
 - Sessions are kept in memory. Run one MCP server process, or send each client to the same one.

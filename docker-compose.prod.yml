@@ -1,0 +1,44 @@
+# The whole of Twiggy on one server: docker compose -f docker-compose.prod.yml up -d --build
+# Reads POSTGRES_PASSWORD, JWT_SECRET and ANTHROPIC_API_KEY from .env. Only Genie gets a port, and only
+# on this computer: put a proxy with HTTPS in front that sets X-Forwarded-Proto and does not buffer.
+name: twiggy-prod
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_DB: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, letters and digits only}
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U twiggy"], interval: 3s, retries: 20 }
+    restart: unless-stopped
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy:${POSTGRES_PASSWORD}@db:5432/twiggy
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      EVAL_TOKEN_ENABLED: "false"
+      SIMULATOR_MANUAL_ADVANCE: "false"
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      start_period: 60s
+      retries: 10
+    restart: unless-stopped
+  mcp:
+    build: mcp-server
+    environment: { COMMERCE_API_URL: "http://api:8000", MCP_ALLOWED_HOSTS: mcp }
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+  genie:
+    build: genie
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
+      COMMERCE_API_URL: http://api:8000
+      MCP_URL: http://mcp:3333/mcp
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    restart: unless-stopped
+volumes:
+  pgdata:

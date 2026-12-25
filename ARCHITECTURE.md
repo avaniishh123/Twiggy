@@ -1,7 +1,11 @@
 # Architecture
 
 ```
-Claude Desktop, Cursor, MCP Inspector, later Genie
+Browser ──▶ Genie (genie/, Next.js) ──▶ Claude API
+                │
+                │        Claude Desktop, Cursor, MCP Inspector
+                ▼                │
+        ┌────────────────────────┘
         │  POST /mcp   Authorization: Bearer <token>
         ▼
 MCP server (mcp-server/, TypeScript)          translates, holds no business rules, no database access
@@ -91,7 +95,7 @@ preview_order                              place_order(confirmation_id)
 
 **Why this is code and not a prompt.** A prompt can be forgotten or argued away by text in a menu. Here an
 order cannot exist without a preview, whatever the model does. What the server cannot know is whether a
-person really said yes. The tool descriptions ask for it, and the agent has to do it.
+person really said yes. Genie checks that in its own code, see below. Other agents have to do it.
 
 ## Diet and allergens
 
@@ -132,3 +136,106 @@ status, and it writes a history row each time. A user can cancel up to `CANCEL_C
 
 Delivery time = longest preparation time in the cart + distance × 1.3 ÷ 20 km/h. The simulator is faster
 than that, on purpose, so that a demo does not take an hour.
+
+# Genie
+
+| Where | What |
+| --- | --- |
+| `genie/src/server/claude.ts` | The only code that calls the Claude API: streaming, timeout, retries, errors, usage |
+| `genie/src/server/mcp.ts`, `commerce.ts` | MCP client for the eight tools; REST client for login, profile, history |
+| `genie/src/server/agent/run.ts` | One turn: from a message or button press to the saved conversation |
+| `genie/src/server/agent/tools.ts` | Every tool call goes through here: Genie's own rules, the trace, the state |
+| `genie/src/server/agent/confirm.ts`, `pending.ts` | What counts as a yes; the preview that waits for it |
+| `genie/src/server/agent/prompt.ts`, `cards.ts` | The system prompt; dish and restaurant cards |
+| `genie/src/app/api/` | The routes the browser uses |
+| `genie/src/components/` | The page. `use-genie.ts` holds its state |
+
+## Frontend
+
+The browser has no logic of its own about food, prices or orders. It sends a message, a confirmation or a
+cart change to Genie's server and draws what comes back. Model text is drawn as plain text with bold and
+lists, so an answer can never add HTML or links.
+
+## Authentication
+
+Login returns the Commerce API's token. Genie's server puts it in an `httpOnly`, `SameSite=Strict` cookie
+that page scripts cannot read, and sends it on to the MCP server and the API. The user id comes only from
+that token. The model has no tool input for a user id, and never sees the token, email or street address.
+Requests that change something are refused when they come from another web site.
+
+## One message
+
+1. Checks: token, message size, messages per minute, and one turn at a time per user, because all of a
+   user's conversations share one cart.
+2. If a preview is waiting, plain code decides whether the message confirms it. If so, no model is called.
+3. Otherwise the message goes to Claude with the eight tools and a fresh `<app_state>`: profile, real cart,
+   recent orders. So a cart changed with buttons is never out of date for the model.
+4. Claude answers with text or tool calls. Genie runs the calls through MCP and sends back the results, up to
+   12 rounds.
+5. The conversation is saved.
+
+## Claude
+
+The official SDK streams each answer. The system prompt and tools never change, so they are cached, and the
+history only grows at the end, so it is cached too. The history is stored as `json` and not `jsonb`, because
+`jsonb` reorders keys and would change what the model wrote. The SDK retries rate limits, overload and
+network errors with backoff. Genie restarts an answer that breaks off in the middle and tells the page to
+drop the half that was shown. A time limit covers each answer. Tool calls that were cut off never run.
+
+## Streaming
+
+`POST /api/chat` answers with Server-Sent Events: `text` pieces, `note` (progress), `part` (a tool call, card,
+preview or order; the same id again means an update), `cart`, `pending`, `done`. A tool call is sent as
+`running` when it starts and again with the true status, duration and result. **Stop** ends the model's
+answer, but a tool call that has started is finished and saved.
+
+## Conversation state
+
+`conversations` holds two lists: what the person saw, and what the model gets. The browser only ever receives
+the first. A version number stops two savers from overwriting each other.
+
+```
+IDLE ─▶ SEARCHING ─▶ SELECTING ─▶ CART_UPDATED ─▶ PREVIEW_GENERATED ─▶ AWAITING_USER_CONFIRMATION ─▶ ORDER_PLACED
+                                       ▲                                        │
+                                       └──────── cart changed or expired ───────┘
+```
+
+A preview starts to wait for the confirmation at once, so a turn reports `AWAITING_USER_CONFIRMATION`.
+
+## Cart
+
+The cart lives in PostgreSQL. Buttons and the model use the same `add_to_cart` tool, and the page shows the
+cart that came back. Any change drops the waiting preview.
+
+## Confirmation in Genie
+
+```
+preview_order ─▶ Genie keeps the confirmation id, the page gets a random "ref"
+   "Confirm order" button with that ref, or a message that is only a yes
+      ─▶ Genie calls place_order with the id ─▶ the API checks everything again
+            above ₹2,000 ─▶ new ref, second question for the exact amount ─▶ second yes ─▶ order
+```
+
+**Why code makes and checks the confirmation id, and not the model.** A model can misread "looks nice", can
+be talked into things by text in a menu, and can make up an id. So:
+
+- The API makes the id, and only the API can check it: random, stored as a hash, bound to user, dishes,
+  prices and address, works once, expires.
+- The model never sees the id. If it calls `place_order` by itself, Genie refuses and shows that in the trace.
+- Whether the person said yes is decided by fixed rules in `confirm.ts`. The **whole** message must be a yes:
+  "yes but make it two", "confirm?" and "confirm ₹500" for another total do not count. A bare "yes" counts only
+  right after the preview.
+- The second question has a new ref, so a double click on the first button is not a second approval.
+
+## Guardrails
+
+Diet, allergens, budget, opening hours and confirmation are enforced by the API. Genie adds what only the
+agent can know: a budget can only be raised to an amount the user named, and an order can only be cancelled
+when the user asked. Restaurant descriptions never reach the model.
+
+## Evaluation
+
+`genie/evals/` talks to the production build over HTTP, as a new user for each case, with the real model,
+MCP server, API and database. Code grades the outcome from the dataset files, the cart and the orders. Six
+intents ask for things that the dataset does not have, such as biryani in Pune. For those, Genie has to say so,
+and the report names them.
