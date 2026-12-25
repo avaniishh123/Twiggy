@@ -4,30 +4,20 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import ColumnElement, Float, cast, func, literal, null, or_, select
-from sqlalchemy.dialects.postgresql import ARRAY, TEXT
+from sqlalchemy import ColumnElement, Float, cast, func, null, or_, select
 
 from app.deps import DbSession, Now
 from app.errors import not_found
-from app.models import Diet, Dish, FoodType, Restaurant
+from app.models import Diet, Dish, Restaurant
 from app.schemas import (
     Allergen, DishOut, MenuOut, OpeningHoursOut, Page, RestaurantDetail, RestaurantListItem, RestaurantOut,
     Tag,
 )
 from app.services.eta import distance_km, eta_minutes
+from app.services.guardrails import allowed_for, free_from
 from app.services.hours import is_open_at
 
 router = APIRouter(tags=["restaurants and menus"])
-
-
-def allowed_for(diet: Diet) -> ColumnElement[bool]:
-    """Dishes that a person with this diet can eat."""
-    return {
-        Diet.VEG: Dish.food_type == FoodType.VEG,
-        Diet.JAIN: (Dish.food_type == FoodType.VEG) & Dish.jain_friendly,
-        Diet.EGGETARIAN: Dish.food_type.in_([FoodType.VEG, FoodType.EGG]),
-        Diet.NONVEG: literal(True),
-    }[diet]
 
 
 class PageParams(BaseModel):
@@ -57,7 +47,7 @@ class DishFilters(PageParams):
         if self.diet:
             found.append(allowed_for(self.diet))
         if self.exclude_allergens:
-            found.append(~Dish.allergens.overlap(cast(self.exclude_allergens, ARRAY(TEXT))))
+            found.append(free_from(self.exclude_allergens))
         if self.min_price is not None:
             found.append(Dish.price >= self.min_price)
         if self.max_price is not None:
@@ -103,18 +93,21 @@ def search_restaurants(
     f: Annotated[RestaurantFilters, Query()], db: DbSession, now: Now
 ) -> Page[RestaurantListItem]:
     """A restaurant matches when at least one available dish passes every dish filter."""
+    return find_restaurants(db, now, f, f.conditions() + text_match(f.q))
+
+
+def text_match(q: str | None) -> list[ColumnElement[bool]]:
+    if not q:
+        return []
+    columns = (Restaurant.name, Restaurant.cuisine, Dish.name)
+    return [or_(*(c.icontains(q.strip(), autoescape=True) for c in columns))]
+
+
+def find_restaurants(
+    db: DbSession, now: Now, f: RestaurantFilters, dish_conditions: list[ColumnElement[bool]]
+) -> Page[RestaurantListItem]:
     here = f.lat is not None
     distance = distance_km(f.lat, f.lng) if here else cast(null(), Float)
-    dish_conditions = f.conditions()
-    if f.q:
-        q = f.q.strip()
-        dish_conditions.append(
-            or_(
-                Restaurant.name.icontains(q, autoescape=True),
-                Restaurant.cuisine.icontains(q, autoescape=True),
-                Dish.name.icontains(q, autoescape=True),
-            )
-        )
     eta = eta_minutes(func.min(Dish.prep_minutes), distance).label("eta_minutes")
     min_price = func.min(Dish.price).label("min_price")
     is_open = is_open_at(now)
@@ -162,7 +155,7 @@ def _restaurant_fields(r: Restaurant) -> dict:
     return {name: getattr(r, name) for name in RestaurantOut.model_fields if name != "is_open"}
 
 
-def _load_restaurant(db: DbSession, restaurant_id: str, now: Now) -> tuple[Restaurant, bool]:
+def load_restaurant(db: DbSession, restaurant_id: str, now: Now) -> tuple[Restaurant, bool]:
     row = db.execute(
         select(Restaurant, is_open_at(now)).where(Restaurant.id == restaurant_id)
     ).one_or_none()
@@ -173,7 +166,7 @@ def _load_restaurant(db: DbSession, restaurant_id: str, now: Now) -> tuple[Resta
 
 @router.get("/restaurants/{restaurant_id}")
 def get_restaurant(restaurant_id: str, db: DbSession, now: Now) -> RestaurantDetail:
-    r, is_open = _load_restaurant(db, restaurant_id, now)
+    r, is_open = load_restaurant(db, restaurant_id, now)
     return RestaurantDetail(
         **_restaurant_fields(r), is_open=is_open, timezone=r.timezone,
         opening_hours=[OpeningHoursOut.model_validate(h) for h in r.opening_hours],
@@ -197,7 +190,7 @@ class MenuFilters(DishFilters):
 def get_menu(
     restaurant_id: str, f: Annotated[MenuFilters, Query()], db: DbSession, now: Now
 ) -> MenuOut:
-    restaurant, is_open = _load_restaurant(db, restaurant_id, now)
+    restaurant, is_open = load_restaurant(db, restaurant_id, now)
     where = [Dish.restaurant_id == restaurant_id, *f.conditions()]
     if not f.include_unavailable:
         where.append(Dish.is_available)

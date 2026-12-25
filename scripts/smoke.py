@@ -18,7 +18,7 @@ def main() -> None:
 
     def call(method: str, path: str, expect: int, **kwargs) -> dict:
         r = api.request(method, path, **kwargs)
-        body = r.json()
+        body = r.json() if r.content else {}
         note = body.get("error", {}).get("code", "") if isinstance(body, dict) else ""
         print(f"{'ok  ' if r.status_code == expect else 'FAIL'} {method:6} {path} -> {r.status_code} {note}")
         if r.status_code != expect:
@@ -36,18 +36,19 @@ def main() -> None:
     api.headers["Authorization"] = f"Bearer {token}"
     call("PATCH", "/api/me", 200, json={"address": "1 MG Road", "city": "Bengaluru", **HERE})
     call("PUT", "/api/me/diet-preferences", 200,
-         json={"diet": "veg", "allergens": ["peanut"], "default_budget": 500})
+         json={"diet": "veg", "allergens": ["peanut"], "default_budget": 1000})
 
     # A restaurant that is switched off must refuse the order at any time of day.
     everything = [r for page in (1, 2) for r in call(
         "GET", "/api/restaurants", 200, params={"page": page, "page_size": 100})["items"]]
     closed = next(r for r in everything if not r["is_open"])
     dish = call("GET", f"/api/restaurants/{closed['id']}/dishes", 200)["items"][0]
-    call("POST", "/api/cart/items", 201, json={"dish_id": dish["id"]})
-    error = call("POST", "/api/orders", 409)["error"]
+    call("DELETE", "/api/me/diet-preferences", 204)  # so that only the closed door can refuse
+    error = call("POST", "/api/cart/items", 409, json={"dish_id": dish["id"]})["error"]
     assert error["code"] == "RESTAURANT_CLOSED", error
     print(f"     {error['message']} ({error['details']['reason']})")
-    call("DELETE", "/api/cart", 200)
+    call("PUT", "/api/me/diet-preferences", 200,
+         json={"diet": "veg", "allergens": ["peanut"], "default_budget": 1000})
 
     wanted = {"diet": "veg", "exclude_allergens": "peanut", "max_price": 300, "min_spice": 3}
     found = call("GET", "/api/restaurants", 200, params={
@@ -62,7 +63,10 @@ def main() -> None:
 
     def order() -> str:
         call("POST", "/api/cart/items", 201, json={"dish_id": menu[0]["id"], "quantity": 2})
-        placed = call("POST", "/api/orders", 201)
+        seen = call("POST", "/api/orders/preview", 200)
+        confirmation = {"confirmation_id": seen["confirmation_id"]}
+        placed = call("POST", "/api/orders", 201, json=confirmation)
+        call("POST", "/api/orders", 409, json=confirmation)  # works once
         assert placed["total"] == menu[0]["price"] * 2
         return placed["id"]
 

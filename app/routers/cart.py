@@ -1,100 +1,80 @@
 from fastapi import APIRouter
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.deps import CurrentUser, DbSession
-from app.errors import ApiError, not_found
-from app.models import Cart, CartItem, Dish, User
+from app.deps import CurrentUser, DbSession, Now
+from app.errors import not_found
+from app.models import Cart, CartItem, Restaurant, User
 from app.schemas import CartItemAdd, CartItemOut, CartItemUpdate, CartOut
+from app.services import cart as service
+from app.services.cart import CartMode
+from app.services.guardrails import Restrictions
+from app.services.hours import is_open_at
+from app.services.pricing import quote
 
 router = APIRouter(prefix="/cart", tags=["cart"])
-MAX_QUANTITY = 20
 
 
-def _lock_cart(db: Session, user: User) -> Cart:
-    """Get or create the user's cart and lock it, so parallel edits run one after another."""
-    db.execute(insert(Cart).values(user_id=user.id).on_conflict_do_nothing())
-    return db.scalars(select(Cart).where(Cart.user_id == user.id).with_for_update()).one()
+def item_out(i: CartItem) -> CartItemOut:
+    return CartItemOut(
+        dish_id=i.dish_id, name=i.dish.name, unit_price=i.dish.price, quantity=i.quantity,
+        line_total=i.dish.price * i.quantity, is_available=i.dish.is_available,
+    )
 
 
-def _find_item(cart: Cart, dish_id: str) -> CartItem:
-    item = next((i for i in cart.items if i.dish_id == dish_id), None)
-    if item is None:
-        raise not_found("Cart item")
-    return item
-
-
-def _view(cart: Cart | None) -> CartOut:
-    items = [
-        CartItemOut(
-            dish_id=i.dish_id, name=i.dish.name, unit_price=i.dish.price, quantity=i.quantity,
-            line_total=i.dish.price * i.quantity, is_available=i.dish.is_available,
-        )
-        for i in (cart.items if cart else [])
-    ]
-    restaurant = cart.restaurant if cart and items else None
+def _view(db: Session, user: User, now, cart: Cart | None) -> CartOut:
+    items = [item_out(i) for i in cart.items] if cart else []
+    restaurant = cart.restaurant if items else None
+    bill = service.cart_quote(cart) if items else quote(0)
     return CartOut(
         restaurant_id=restaurant.id if restaurant else None,
         restaurant_name=restaurant.name if restaurant else None,
-        items=items, total=sum(i.line_total for i in items),
+        restaurant_is_open=db.scalar(
+            select(is_open_at(now)).where(Restaurant.id == restaurant.id)
+        ) if restaurant else None,
+        items=items, subtotal=bill.subtotal, taxes=bill.taxes, delivery_fee=bill.delivery_fee,
+        total=bill.total, budget=service.budget_of(cart, Restrictions.of(user)),
+        warnings=service.warnings_for(user, restaurant),
     )
 
 
 @router.get("")
-def view_cart(user: CurrentUser, db: DbSession) -> CartOut:
-    return _view(db.scalar(select(Cart).where(Cart.user_id == user.id)))
+def view_cart(user: CurrentUser, db: DbSession, now: Now) -> CartOut:
+    return _view(db, user, now, db.scalar(select(Cart).where(Cart.user_id == user.id)))
 
 
 @router.post("/items", status_code=201)
-def add_item(body: CartItemAdd, user: CurrentUser, db: DbSession) -> CartOut:
-    dish = db.get(Dish, body.dish_id)
-    if dish is None:
-        raise not_found("Dish")
-    if not dish.is_available:
-        raise ApiError(409, "DISH_UNAVAILABLE", f"{dish.name} is not available")
-    cart = _lock_cart(db, user)
-    if cart.items and cart.restaurant_id != dish.restaurant_id:
-        raise ApiError(
-            409, "DIFFERENT_RESTAURANT",
-            f"Your cart has dishes from {cart.restaurant.name}. Clear it before you switch.",
-            {"cart_restaurant_id": cart.restaurant_id, "dish_restaurant_id": dish.restaurant_id},
-        )
-    item = next((i for i in cart.items if i.dish_id == dish.id), None)
-    if item is None:
-        cart.items.append(CartItem(dish_id=dish.id, dish=dish, quantity=body.quantity))
-    elif item.quantity + body.quantity > MAX_QUANTITY:
-        raise ApiError(409, "QUANTITY_LIMIT", f"At most {MAX_QUANTITY} of one dish")
-    else:
-        item.quantity += body.quantity
-    cart.restaurant_id = dish.restaurant_id
+def add_item(body: CartItemAdd, user: CurrentUser, db: DbSession, now: Now) -> CartOut:
+    cart = service.put_dish(
+        db, user, now, body.dish_id, body.quantity, body.mode, body.restaurant_id, body.budget
+    )
     db.commit()
     db.refresh(cart)
-    return _view(cart)
+    return _view(db, user, now, cart)
 
 
 @router.patch("/items/{dish_id}")
-def update_item(dish_id: str, body: CartItemUpdate, user: CurrentUser, db: DbSession) -> CartOut:
-    cart = _lock_cart(db, user)
-    _find_item(cart, dish_id).quantity = body.quantity
+def update_item(
+    dish_id: str, body: CartItemUpdate, user: CurrentUser, db: DbSession, now: Now
+) -> CartOut:
+    if service.find_item(service.lock_cart(db, user), dish_id) is None:
+        raise not_found("Cart item")
+    cart = service.put_dish(db, user, now, dish_id, body.quantity, CartMode.SET)
     db.commit()
-    return _view(cart)
+    return _view(db, user, now, cart)
 
 
 @router.delete("/items/{dish_id}")
-def remove_item(dish_id: str, user: CurrentUser, db: DbSession) -> CartOut:
-    cart = _lock_cart(db, user)
-    cart.items.remove(_find_item(cart, dish_id))
-    if not cart.items:
-        cart.restaurant_id = None  # an empty cart can switch restaurant
+def remove_item(dish_id: str, user: CurrentUser, db: DbSession, now: Now) -> CartOut:
+    cart = service.lock_cart(db, user)
+    service.remove_item(cart, dish_id)
     db.commit()
-    return _view(cart)
+    return _view(db, user, now, cart)
 
 
 @router.delete("")
-def clear_cart(user: CurrentUser, db: DbSession) -> CartOut:
-    cart = _lock_cart(db, user)
-    cart.items.clear()
-    cart.restaurant_id = None
+def clear_cart(user: CurrentUser, db: DbSession, now: Now) -> CartOut:
+    cart = service.lock_cart(db, user)
+    service.empty(cart)
     db.commit()
-    return _view(cart)
+    return _view(db, user, now, cart)

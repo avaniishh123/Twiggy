@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -9,6 +9,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.config import get_settings
 
 
 class Base(DeclarativeBase):
@@ -161,7 +163,9 @@ class Dish(Base):
     food_type: Mapped[FoodType] = mapped_column(_enum(FoodType, "food_type"))
     jain_friendly: Mapped[bool]
     spice_level: Mapped[int] = mapped_column(SmallInteger)
-    allergens: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
+    # An empty list means "none of the recorded allergens". NULL means "not known", and the
+    # guardrails refuse such a dish to anyone with an allergy. No default, so it is never guessed.
+    allergens: Mapped[list[str] | None]
     price: Mapped[Decimal]
     prep_minutes: Mapped[int] = mapped_column(SmallInteger)
     rating: Mapped[Decimal | None] = mapped_column(Numeric(2, 1))
@@ -190,12 +194,16 @@ class Cart(Base):
     )
     # Null only while the cart is empty. This single column is the one-restaurant rule.
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    # What the user agreed to spend on this cart, when it differs from their profile.
+    budget: Mapped[Decimal | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
     restaurant: Mapped[Restaurant | None] = relationship()
     items: Mapped[list["CartItem"]] = relationship(
         back_populates="cart", cascade="all, delete-orphan", order_by="CartItem.id"
     )
+
+    __table_args__ = (CheckConstraint("budget > 0", name="budget_positive"),)
 
 
 class CartItem(Base):
@@ -222,6 +230,9 @@ class Order(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus, "order_status"))
+    subtotal: Mapped[Decimal]
+    taxes: Mapped[Decimal]
+    delivery_fee: Mapped[Decimal]
     total: Mapped[Decimal]
     delivery_address: Mapped[str] = mapped_column(String(300))
     eta_minutes: Mapped[int | None] = mapped_column(SmallInteger)
@@ -243,7 +254,23 @@ class Order(Base):
             "ix_orders_active", "status_updated_at",
             postgresql_where=text("status NOT IN ('DELIVERED', 'CANCELLED')"),
         ),
+        CheckConstraint("total = subtotal + taxes + delivery_fee", name="total_adds_up"),
     )
+
+    @property
+    def restaurant_name(self) -> str:
+        return self.restaurant.name
+
+    @property
+    def estimated_delivery_at(self) -> datetime | None:
+        if self.eta_minutes is None or self.status == OrderStatus.CANCELLED:
+            return None
+        return self.placed_at + timedelta(minutes=self.eta_minutes)
+
+    @property
+    def can_cancel(self) -> bool:
+        cutoff = get_settings().cancel_cutoff_status
+        return self.status.value in ("PLACED", cutoff)
 
 
 class OrderItem(Base):
@@ -274,3 +301,25 @@ class OrderStatusHistory(Base):
     to_status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus, "to_status"))
     changed_by: Mapped[str] = mapped_column(String(20))  # user | simulator
     changed_at: Mapped[datetime]
+
+
+class OrderConfirmation(Base):
+    """Permission to place one exact cart once. Only hashes are stored, never the ids themselves."""
+
+    __tablename__ = "order_confirmations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    cart_fingerprint: Mapped[str] = mapped_column(String(64))
+    # Set when a high-value order was refused once and is waiting for the second yes.
+    additional_token_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    consumed_at: Mapped[datetime | None]
+    # unique = one confirmation can never point at two orders, enforced by the database
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orders.id"), unique=True)
+
+    __table_args__ = (
+        CheckConstraint("(consumed_at IS NULL) = (order_id IS NULL)", name="consumed_with_order"),
+    )

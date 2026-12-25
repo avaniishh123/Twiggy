@@ -82,7 +82,7 @@ class DishRow(Row):
     veg_type: FoodType
     jain_friendly: bool
     spice_level: int = Field(ge=0, le=5)  # the README says 1 to 5, but 430 dishes have 0
-    allergens: list[Allergen]
+    allergens: list[Allergen] | None  # must be present; null means not known
     price: Decimal = Field(gt=0, decimal_places=2)
     prep_minutes: int = Field(ge=1, le=180)
     rating: RatingIn

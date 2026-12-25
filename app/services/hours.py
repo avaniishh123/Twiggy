@@ -1,9 +1,11 @@
-"""Is a restaurant open? One SQL expression, used by search, menus and orders alike."""
+"""Is a restaurant open? One SQL expression, used by search, menus, carts and orders alike."""
 
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, DateTime, Time, and_, cast, func, literal, or_, select
+from sqlalchemy.orm import Session
 
+from app.errors import ApiError
 from app.models import OpeningHours, Restaurant
 
 
@@ -29,3 +31,17 @@ def is_open_at(now: datetime) -> ColumnElement[bool]:
         .exists()
     )
     return and_(Restaurant.accepting_orders, in_window)
+
+
+def check_open(db: Session, restaurant: Restaurant, now: datetime) -> None:
+    if db.scalar(select(is_open_at(now)).where(Restaurant.id == restaurant.id)):
+        return
+    raise ApiError(
+        409, "RESTAURANT_CLOSED", f"{restaurant.name} is closed right now",
+        {"restaurant_id": restaurant.id,
+         "reason": "OUTSIDE_HOURS" if restaurant.accepting_orders else "NOT_ACCEPTING_ORDERS",
+         "timezone": restaurant.timezone,
+         "opening_hours": [
+             {"day_of_week": h.day_of_week, "opens_at": h.opens_at, "closes_at": h.closes_at}
+             for h in restaurant.opening_hours]},
+    )

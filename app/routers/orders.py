@@ -8,16 +8,24 @@ from app.config import get_settings
 from app.deps import CurrentUser, DbSession, Now
 from app.errors import ApiError
 from app.models import Order, OrderStatus
-from app.schemas import OrderOut, OrderSummary, Page
+from app.schemas import OrderOut, OrderSummary, Page, PlaceOrderIn, PreviewIn, PreviewOut
 from app.services import orders as service
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 
+@router.post("/preview", response_model=PreviewOut)
+def preview_order(user: CurrentUser, db: DbSession, now: Now, body: PreviewIn | None = None):
+    """Checks and prices the cart and returns a confirmation id. Places nothing."""
+    return service.preview_order(db, user, now, body.budget if body else None)
+
+
 @router.post("", status_code=201, response_model=OrderOut)
-def place_order(user: CurrentUser, db: DbSession, now: Now):
-    """Turns the whole cart into an order. Takes no body: prices come from the database."""
-    return service.place_order(db, user, now)
+def place_order(body: PlaceOrderIn, user: CurrentUser, db: DbSession, now: Now):
+    """The only way to create an order, and it needs a confirmation id from the preview."""
+    return service.place_order(
+        db, user, now, body.confirmation_id, body.additional_confirmation_id
+    )
 
 
 @router.get("", response_model=Page[OrderSummary])
@@ -43,10 +51,7 @@ def get_order(order_id: uuid.UUID, user: CurrentUser, db: DbSession):
 
 @router.post("/{order_id}/cancel", response_model=OrderOut)
 def cancel_order(order_id: uuid.UUID, user: CurrentUser, db: DbSession, now: Now):
-    order = service.get_order(db, user, order_id, lock=True)
-    service.change_status(order, OrderStatus.CANCELLED, "user", now)
-    db.commit()
-    return order
+    return service.cancel_order(db, user, order_id, now)
 
 
 @router.post("/{order_id}/advance", response_model=OrderOut)
