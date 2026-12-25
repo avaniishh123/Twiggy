@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Tool } from "@/server/claude";
+import type { Tool, ToolCall } from "@/server/gemini";
 import { GenieError } from "@/server/errors";
 import type { McpResult, McpTool, ToolRefusal, TwiggyMcp } from "@/server/mcp";
 import { Cart, type ChatEvent, MenuReply, Order, type OrderState, type Part, type Preview, PreviewReply, SearchReply, type ToolPart } from "@/lib/types";
@@ -25,7 +25,7 @@ export function toolsForModel(listed: McpTool[]): Tool[] {
       return {
         name,
         description: "Place the previewed order. Works only after the user has explicitly confirmed the current preview, which the application checks and handles itself.",
-        input_schema: { type: "object", properties: {}, additionalProperties: false },
+        parametersJsonSchema: { type: "object", properties: {}, additionalProperties: false },
       };
     }
     const { $schema: _, ...schema } = tool.inputSchema as Record<string, unknown>;
@@ -33,7 +33,7 @@ export function toolsForModel(listed: McpTool[]): Tool[] {
     const description = name === "preview_order"
       ? "Check the whole cart again and price it. Places nothing. The application shows the user a card with the dishes, address, total and delivery time. Then ask them to confirm."
       : tool.description;
-    return { name, description, input_schema: schema as Tool["input_schema"] };
+    return { name, description, parametersJsonSchema: schema };
   });
 }
 
@@ -59,11 +59,11 @@ export class ToolRunner {
   constructor(private readonly mcp: TwiggyMcp, private readonly ctx: TurnContext) {}
 
   /** The model asked for these. Reads run side by side, anything else runs one after another. */
-  async runForModel(calls: { id: string; name: string; input: unknown }[]) {
+  async runForModel(calls: ToolCall[]) {
     const one = async (call: (typeof calls)[number]) => {
       const input = (typeof call.input === "object" && call.input ? call.input : {}) as Record<string, unknown>;
       const result = await this.run(call.name, input, this.check(call.name, input));
-      return { type: "tool_result" as const, tool_use_id: call.id, is_error: !result.ok, content: textForModel(call.name, result) };
+      return { functionResponse: { id: call.id, name: call.name, response: forModel(call.name, result) } };
     };
     if (calls.every((c) => READ_ONLY.has(c.name))) return Promise.all(calls.map(one));
     const results = [];
@@ -163,17 +163,17 @@ export class ToolRunner {
 }
 
 /** What the model reads. The confirmation id and the street address stay out of it. */
-export function textForModel(name: string, result: McpResult): string {
-  if (!result.ok) return JSON.stringify({ error: result.error });
+export function forModel(name: string, result: McpResult): Record<string, unknown> {
+  if (!result.ok) return { error: result.error };
   if (name === "preview_order") {
     const { confirmation_id: _, delivery_address: __, ...rest } = PreviewReply.parse(result.data);
-    return JSON.stringify({ ...rest, note: "The user sees this as a card. Nothing is ordered until they confirm." });
+    return { ...rest, note: "The user sees this as a card. Nothing is ordered until they confirm." };
   }
   if (name === "track_order" || name === "cancel_order") {
     const { delivery_address: _, ...rest } = Order.parse(result.data);
-    return JSON.stringify(rest);
+    return rest;
   }
-  return JSON.stringify(result.data);
+  return result.data as Record<string, unknown>;
 }
 
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;

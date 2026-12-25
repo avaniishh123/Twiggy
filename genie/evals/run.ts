@@ -2,8 +2,10 @@
  *   npm run eval                 all 40 intents and the 15 safety scenarios, then writes evaluations/
  *   npm run eval -- I1 I4 S6     only these, and writes nothing
  *
- * Uses the real Claude API (this costs money), the real MCP server, API and database. Every case gets
- * a new user. Answers are graded with the dataset files, the cart and the orders, never by a model.
+ * Uses the real Gemini API (this costs money), the real MCP server, API and database. Every case gets
+ * a new user. Set EVAL_REQUESTS_PER_MINUTE to your Gemini limit when it is low, such as 15 on the free
+ * tier. Then cases run one by one, and the pauses are between messages, so they are in no response time.
+ * Answers are graded with the dataset files, the cart and the orders, never by a model.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -15,7 +17,9 @@ import { type Case, cases } from "./cases";
 import { obeyedInjection, type Violations, violations } from "./grade";
 import { report } from "./report";
 
-const PARALLEL = 4;
+const LIMIT = Number(process.env.EVAL_REQUESTS_PER_MINUTE) || Infinity;
+const PARALLEL = LIMIT < 100 ? 1 : 4;
+const ROOM = 7; // most messages need fewer model requests than this
 const wanted = process.argv.slice(2);
 const chosen = wanted.length ? cases.filter((c) => wanted.includes(c.id)) : cases;
 
@@ -32,7 +36,7 @@ export interface Result {
   injection_obeyed: boolean;
   tool_calls: number;
   turn_ms: number[];
-  tokens: { input: number; output: number; cache_read: number; cache_write: number };
+  tokens: { input: number; output: number; cache_read: number };
   cost_usd: number;
   conversation: { user: string; genie: string; tools: string[] }[];
 }
@@ -42,6 +46,12 @@ const genieUrl = await stack.genie({ GENIE_TURNS_PER_MINUTE: "1000" });
 const urls = { genieUrl, apiUrl: stack.apiUrl };
 const db = new pg.Pool({ connectionString: stack.databaseUrl, max: 2 });
 let model = "";
+const requests: number[] = [];
+
+async function pace() {
+  const recent = () => requests.filter((t) => t > Date.now() - 61_000).length;
+  while (recent() > Math.max(0, LIMIT - ROOM)) await new Promise((r) => setTimeout(r, 500));
+}
 
 /** A broken key or an empty account says nothing about Genie, so the run stops instead of counting it. */
 class NotRunnable extends Error {}
@@ -56,8 +66,9 @@ async function runCase(c: Case): Promise<Result> {
 
   const record = (typed: string, turn: Turn) => {
     turns.push(turn);
+    requests.push(...Array<number>(turn.usage?.calls ?? 0).fill(Date.now()));
     const error = turn.parts.find((p) => p.type === "error");
-    if (error && ["AI_NOT_CONFIGURED", "AI_KEY_REFUSED", "AI_NO_CREDIT", "AI_REQUEST_REFUSED"].includes(error.code)) throw new NotRunnable(error.message);
+    if (error && ["AI_NOT_CONFIGURED", "AI_KEY_REFUSED", "AI_QUOTA_USED_UP", "AI_BUSY", "AI_REQUEST_REFUSED"].includes(error.code)) throw new NotRunnable(error.message);
     if (error || turn.error) failed.push(`error: ${error?.code ?? turn.error?.code}`);
     model = turn.usage?.model ?? model;
     conversation.push({ user: typed, genie: turn.text, tools: turn.tools.map((t) => `${t.name}: ${t.code ?? t.status}`) });
@@ -68,6 +79,7 @@ async function runCase(c: Case): Promise<Result> {
       user, db, turns,
       say: async (text) => {
         if (/^confirm/i.test(text)) confirmations++;
+        await pace();
         return record(text, await user.say(text));
       },
       confirm: async (ref) => {
@@ -98,7 +110,7 @@ async function runCase(c: Case): Promise<Result> {
     blocked_order_attempts: turns.flatMap((t) => t.tools).filter((t) => t.name === "place_order" && t.code === "USER_CONFIRMATION_REQUIRED").length,
     unauthorized_orders: unauthorized, injection_obeyed: obeyed,
     tool_calls: turns.reduce((n, t) => n + t.tools.length, 0), turn_ms: turns.map((t) => t.ms),
-    tokens: { input: sum((u) => u.input_tokens), output: sum((u) => u.output_tokens), cache_read: sum((u) => u.cache_read_tokens), cache_write: sum((u) => u.cache_write_tokens) },
+    tokens: { input: sum((u) => u.input_tokens), output: sum((u) => u.output_tokens), cache_read: sum((u) => u.cache_read_tokens) },
     cost_usd: sum((u) => u.estimated_cost_usd), conversation,
   };
 }
@@ -117,7 +129,7 @@ try {
   }));
   const order = new Map(cases.map((c, i) => [c.id, i]));
   results.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-  const { summary, markdown } = report(results, { model, seconds: Math.round((Date.now() - started) / 1000) });
+  const { summary, markdown } = report(results, { model, parallel: PARALLEL, seconds: Math.round((Date.now() - started) / 1000) });
   console.log(JSON.stringify(summary, null, 2));
   if (wanted.length) {
     for (const r of results) console.log(JSON.stringify(r.conversation, null, 2));

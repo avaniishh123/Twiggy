@@ -1,5 +1,5 @@
 # The whole of Twiggy on one server: docker compose -f docker-compose.prod.yml up -d --build
-# Reads POSTGRES_PASSWORD, JWT_SECRET and ANTHROPIC_API_KEY from .env. Only Genie gets a port, and only
+# Reads POSTGRES_PASSWORD, JWT_SECRET and GEMINI_API_KEY from .env. Only Genie gets a port, and only
 # on this computer: put a proxy with HTTPS in front that sets X-Forwarded-Proto and does not buffer.
 name: twiggy-prod
 services:
@@ -34,7 +34,7 @@ services:
   genie:
     build: genie
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
       COMMERCE_API_URL: http://api:8000
       MCP_URL: http://mcp:3333/mcp
     ports: ["127.0.0.1:3000:3000"]

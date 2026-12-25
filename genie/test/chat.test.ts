@@ -10,9 +10,9 @@ describe("the agent and the MCP server", () => {
     const turn = await chat(user, text, [{ text: "Hi!" }]);
     expect(turn.text).toBe("Hi!");
     const [request] = await seen(text);
-    expect(request!.body.tools.map((t) => t.name)).toEqual([...TOOL_NAMES]);
+    expect(request!.body.tools[0]!.functionDeclarations.map((t) => t.name)).toEqual([...TOOL_NAMES]);
     expect(JSON.stringify(request!.body).includes("confirmation_id")).toBe(false);
-    expect(request!.headers.authorization ?? request!.headers["x-api-key"]).toMatch(/^(Bearer )?test-key$/);
+    expect(request!.headers["x-goog-api-key"]).toBe("test-key");
     expect(JSON.stringify(request!.body)).not.toContain(user.token);
   });
 
@@ -21,7 +21,7 @@ describe("the agent and the MCP server", () => {
     const dish = findDish("Bengaluru", (d) => d.veg_type === "veg");
     const text = phrase("what do they have");
     const turn = await chat(user, text, [
-      { note: "Looking at the menu", tools: [{ name: "get_menu", input: { restaurant_id: dish.restaurant_id } }] },
+      { tools: [{ name: "get_menu", input: { restaurant_id: dish.restaurant_id } }] },
       { text: `Try this one. [[${dish.id}]] [[D9999]]` },
     ]);
     expect(turn.tools).toHaveLength(1);
@@ -31,13 +31,12 @@ describe("the agent and the MCP server", () => {
     // First "running", then "ok", both for the same call.
     const states = turn.events.flatMap((e) => (e.type === "part" && e.part.type === "tool" ? e.part.status : []));
     expect(states).toEqual(["running", "ok"]);
-    expect(turn.events).toContainEqual({ type: "note", text: "Looking at the menu" });
     expect(turn.text.trim()).toBe("Try this one.");
     // An id that no tool returned gets no card.
     expect(part(turn, "cards")!.cards).toMatchObject([{ kind: "dish", dish_id: dish.id, price: dish.price }]);
     expect(turn.usage).toMatchObject({ calls: 2, input_tokens: 200, output_tokens: 100 });
     const second = (await seen(text))[1]!;
-    expect(JSON.stringify(second.body.messages.at(-1))).toContain(dish.name);
+    expect(JSON.stringify(second.body.contents.at(-1))).toContain(dish.name);
   });
 
   it("tells the model when a tool refuses its input", async () => {
@@ -50,8 +49,8 @@ describe("the agent and the MCP server", () => {
     expect(turn.tools.map((t) => [t.name, t.status, t.code])).toEqual([
       ["add_to_cart", "error", "INVALID_TOOL_INPUT"], ["drop_tables", "blocked", "UNKNOWN_TOOL"],
     ]);
-    const results = (await seen(text))[1]!.body.messages.at(-1)!.content as { is_error: boolean }[];
-    expect(results.map((r) => r.is_error)).toEqual([true, true]);
+    const results = (await seen(text))[1]!.body.contents.at(-1)!.parts as { functionResponse: { response: object } }[];
+    expect(results.map((r) => Object.keys(r.functionResponse.response))).toEqual([["error"], ["error"]]);
   });
 
   it("streams text in pieces", async () => {
@@ -95,7 +94,7 @@ describe("conversations", () => {
     await user.genie("/api/cart", "POST", { dish_id: dish.id, quantity: 3, mode: "set" });
     const second = phrase("make it two");
     const turn = await chat(user, second, [{ tools: [add(dish.id, 2)] }, { text: "Now two." }]);
-    const messages = (await seen(second))[0]!.body.messages;
+    const messages = (await seen(second))[0]!.body.contents;
     expect(JSON.stringify(messages)).toContain(first);
     expect(JSON.stringify(messages.at(-1))).toContain('\\"quantity\\":3');
     expect((await user.cart()).items).toMatchObject([{ dish_id: dish.id, quantity: 2 }]);
@@ -105,9 +104,34 @@ describe("conversations", () => {
   it("only ever appends to the history it sends", async () => {
     const user = await newUser();
     const texts = [phrase("one"), phrase("two"), phrase("three")];
-    for (const t of texts) await chat(user, t, [{ note: "hm", tools: [{ name: "view_cart" }] }, { text: "ok" }]);
-    const sent = (await Promise.all(texts.map(seen))).flat().map((s) => s.body.messages.map((m) => JSON.stringify(m)));
+    for (const t of texts) await chat(user, t, [{ tools: [{ name: "view_cart" }] }, { text: "ok" }]);
+    const sent = (await Promise.all(texts.map(seen))).flat().map((s) => s.body.contents.map((m) => JSON.stringify(m)));
     for (let i = 1; i < sent.length; i++) expect(sent[i]!.slice(0, sent[i - 1]!.length)).toEqual(sent[i - 1]);
+  });
+
+  it("stops a model that keeps searching", async () => {
+    const user = await newUser();
+    const text = phrase("a dish nobody has");
+    await chat(user, text, [...Array.from({ length: 11 }, () => ({ tools: [{ name: "search_restaurants", input: { query: "nothing like it" } }] })), { text: "Nobody has it." }]);
+    const last = (await seen(text)).map((s) => JSON.stringify(s.body.contents.at(-1)));
+    const notes = last.map((l) => (/Call no more tools/.test(l) ? "answer" : /Do not search again/.test(l) ? "no search" : ""));
+    expect(notes).toEqual(["", "", "", "", "", ...Array<string>(5).fill("no search"), "answer", "answer"]);
+  });
+
+  it("gives thought signatures back exactly where they were", async () => {
+    const user = await newUser();
+    const text = phrase("two at once");
+    await chat(user, text, [{ text: "Looking.", tools: [{ name: "view_cart" }, { name: "view_cart" }] }, { text: "ok" }]);
+    const next = phrase("and now");
+    await chat(user, next, [{ text: "ok" }]);
+    const [question, call, result, answer] = (await seen(next))[0]!.body.contents;
+    expect(question!.role).toBe("user");
+    // Only the first of the parallel calls carries one, as Gemini sends it.
+    expect(call).toMatchObject({ role: "model", parts: [{ text: "Looking." }, { functionCall: { name: "view_cart" }, thoughtSignature: "c2ln" }, { functionCall: { name: "view_cart" } }] });
+    expect(call!.parts[2]).not.toHaveProperty("thoughtSignature");
+    const ids = (parts: Record<string, unknown>[], kind: string) => parts.flatMap((p) => (p[kind] ? (p[kind] as { id: string }).id : []));
+    expect(ids(result!.parts, "functionResponse")).toEqual(ids(call!.parts, "functionCall"));
+    expect(answer).toEqual({ role: "model", parts: [{ text: "ok" }, { text: "", thoughtSignature: "ZW5k" }] });
   });
 
   it("swaps one dish for another", async () => {

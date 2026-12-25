@@ -31,21 +31,30 @@ export class Catalog {
   }
 }
 
-/** Takes [[D0123]] markers out of a stream of text, even when one is split over two chunks. */
+/**
+ * Takes [[D0123]] markers out of a stream of text, even when one is split over two chunks. In a
+ * sentence like "try the soup from [[R001]]" the name goes there, so that no gap is left.
+ */
 export class MarkerFilter {
   readonly ids: string[] = [];
   private held = "";
+  private shown = "";
+
+  constructor(private readonly nameOf: (id: string) => string | undefined = () => undefined) {}
 
   push(chunk: string): string {
     this.held += chunk;
-    this.held = this.held.replace(/\[\[\s*([DR]\d{3,4})\s*\]\]/g, (_all, id: string) => {
+    this.held = this.held.replace(/ *\[\[\s*([DR]\d{3,4})\s*\]\]/g, (_all, id: string, at: number, text: string) => {
       if (!this.ids.includes(id)) this.ids.push(id);
-      return "";
+      const needsName = /\b(?:from|at|by|with|try|the|and|or)$/i.test(this.shown + text.slice(0, at));
+      const name = needsName ? this.nameOf(id) : undefined;
+      return name ? ` **${name}**` : "";
     });
     // Keep back what may be the start of a marker. A real one is never longer than this.
-    const open = this.held.search(/\[(?:\[[^\]]{0,10}\]?)?$/);
-    const ready = open === -1 ? this.held : this.held.slice(0, open);
-    this.held = open === -1 ? "" : this.held.slice(open);
+    const open = this.held.search(/ *(?:\[(?:\[[^\]]{0,10}\]?)?)?$/);
+    const ready = this.held.slice(0, open);
+    this.held = this.held.slice(open);
+    this.shown = (this.shown + ready).slice(-20);
     return ready;
   }
 

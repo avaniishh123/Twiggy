@@ -14,7 +14,6 @@ export function useGenie() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<PendingView | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
-  const [note, setNote] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -37,7 +36,6 @@ export function useGenie() {
     if (abort.current) return;
     const controller = (abort.current = new AbortController());
     setStreaming(true);
-    setNote("");
     const at = new Date().toISOString();
     // Shown at once. The server's own copy replaces it when the stream starts.
     const text = input.kind === "message" ? input.text : input.kind === "confirm" ? "Confirm order" : "Review my order";
@@ -57,7 +55,6 @@ export function useGenie() {
             setMessages((all) => [...all.slice(0, -2), event.user, { ...all.at(-1)!, id: event.assistant_id }]);
             break;
           case "text":
-            setNote("");
             changeReply((parts) => {
               const i = parts.findIndex((p) => p.id === event.id);
               const old = parts[i];
@@ -67,9 +64,6 @@ export function useGenie() {
             break;
           case "discard":
             changeReply((parts) => parts.filter((p) => p.id !== event.id));
-            break;
-          case "note":
-            setNote(event.text);
             break;
           case "part":
             changeReply((parts) => {
@@ -99,7 +93,6 @@ export function useGenie() {
       changeReply((parts) => parts.map((p) => (p.type === "tool" && p.status === "running" ? { ...p, status: "error", summary: "Stopped" } : p)));
       abort.current = null;
       setStreaming(false);
-      setNote("");
       void refreshConversations();
       if (!finished) void refreshCart();
     }
@@ -148,7 +141,7 @@ export function useGenie() {
   }, [conversationId, openConversation, refreshConversations]);
 
   return {
-    conversations, conversationId, messages, pending, cart, note, streaming, cartBusy, loading,
+    conversations, conversationId, messages, pending, cart, streaming, cartBusy, loading,
     send, stop: () => abort.current?.abort(), changeCart, openConversation, deleteConversation, refreshCart,
   };
 }

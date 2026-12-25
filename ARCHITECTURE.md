@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-Browser ──▶ Genie (genie/, Next.js) ──▶ Claude API
+Browser ──▶ Genie (genie/, Next.js) ──▶ Gemini API
                 │
                 │        Claude Desktop, Cursor, MCP Inspector
                 ▼                │
@@ -141,7 +141,7 @@ than that, on purpose, so that a demo does not take an hour.
 
 | Where | What |
 | --- | --- |
-| `genie/src/server/claude.ts` | The only code that calls the Claude API: streaming, timeout, retries, errors, usage |
+| `genie/src/server/gemini.ts` | The only code that calls the Gemini API: streaming, timeout, retries, errors, usage |
 | `genie/src/server/mcp.ts`, `commerce.ts` | MCP client for the eight tools; REST client for login, profile, history |
 | `genie/src/server/agent/run.ts` | One turn: from a message or button press to the saved conversation |
 | `genie/src/server/agent/tools.ts` | Every tool call goes through here: Genie's own rules, the trace, the state |
@@ -168,23 +168,32 @@ Requests that change something are refused when they come from another web site.
 1. Checks: token, message size, messages per minute, and one turn at a time per user, because all of a
    user's conversations share one cart.
 2. If a preview is waiting, plain code decides whether the message confirms it. If so, no model is called.
-3. Otherwise the message goes to Claude with the eight tools and a fresh `<app_state>`: profile, real cart,
+3. Otherwise the message goes to Gemini with the eight tools and a fresh `<app_state>`: profile, real cart,
    recent orders. So a cart changed with buttons is never out of date for the model.
-4. Claude answers with text or tool calls. Genie runs the calls through MCP and sends back the results, up to
+4. Gemini answers with text or tool calls. Genie runs the calls through MCP and sends back the results, up to
    12 rounds.
 5. The conversation is saved.
 
-## Claude
+## Gemini
 
-The official SDK streams each answer. The system prompt and tools never change, so they are cached, and the
-history only grows at the end, so it is cached too. The history is stored as `json` and not `jsonb`, because
-`jsonb` reorders keys and would change what the model wrote. The SDK retries rate limits, overload and
-network errors with backoff. Genie restarts an answer that breaks off in the middle and tells the page to
-drop the half that was shown. A time limit covers each answer. Tool calls that were cut off never run.
+Google's official SDK, `@google/genai`, streams each answer. Gemini 3 signs parts of its answers, and it refuses
+a conversation in which a signature is missing or moved, so `gemini.ts` keeps those parts exactly as they came.
+The history is stored as `json` and not `jsonb`, because `jsonb` reorders keys. The system prompt and tools never
+change and the history only grows at the end, so Google can cache the start of each request.
+
+Tool calls use the `VALIDATED` mode: the model may answer or call a tool, and Google checks a call against the
+tool's schema. The MCP server checks it again. Rate limits, overload and network errors are retried with backoff,
+or after the time Google asks for. Genie restarts an answer that breaks off in the middle and tells the page to
+drop the half that was shown. A time limit covers each answer with its retries. Tool calls that were cut off
+never run.
+
+Flash-Lite can repeat a search that finds nothing, even when a request offers it no tools. So after five searches
+in one message Genie adds an `<app_note>` next to the results that tells it to stop searching, and near the limit
+of 12 rounds one that tells it to answer.
 
 ## Streaming
 
-`POST /api/chat` answers with Server-Sent Events: `text` pieces, `note` (progress), `part` (a tool call, card,
+`POST /api/chat` answers with Server-Sent Events: `text` pieces, `part` (a tool call, card,
 preview or order; the same id again means an update), `cart`, `pending`, `done`. A tool call is sent as
 `running` when it starts and again with the true status, duration and result. **Stop** ends the model's
 answer, but a tool call that has started is finished and saved.

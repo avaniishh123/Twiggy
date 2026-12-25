@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Cart, ChatEvent, ChatInput, ChatMessage, Order, Part, Profile } from "@/lib/types";
-import { addUsage, askClaude, emptyUsage, type Message } from "@/server/claude";
+import { addUsage, askGemini, emptyUsage, type Message } from "@/server/gemini";
 import { type Conversation, getCart, getOrders, getProfile, saveConversation } from "@/server/commerce";
 import { GenieError } from "@/server/errors";
 import { log } from "@/server/log";
@@ -13,6 +13,13 @@ import { SYSTEM_PROMPT } from "./prompt";
 import { ToolRunner, toolsForModel, type TurnContext } from "./tools";
 
 const MAX_STEPS = 12;
+const MAX_SEARCHES = 5; // for one message
+const STOP_SEARCHING = `<app_note>
+The search limit for this message is reached. Do not search again. If you already found exactly what the user wants to order, carry on with that. Otherwise answer the user now, in words, with what you have.
+</app_note>`;
+const ANSWER_NOW = `<app_note>
+The limit of tool calls for this message is reached. Call no more tools. Answer the user now, in words, with what you have.
+</app_note>`;
 /** Far below the model's limit. A food chat this long is lost, slow and expensive. */
 const MAX_CONTEXT_TOKENS = 150_000;
 
@@ -28,7 +35,9 @@ interface Turn {
 /** One user message or button press, from start to saved conversation. */
 export async function runTurn({ token, userId, conversation, input, emit, signal }: Turn): Promise<void> {
   const messages = conversation.messages as ChatMessage[];
-  const transcript = conversation.transcript as Message[];
+  // Conversations from before the change to Gemini have another format. They go on without that memory.
+  const transcript = (conversation.transcript as Message[]).filter((m) => Array.isArray(m.parts));
+  conversation.transcript = transcript;
   const last = messages.at(-1);
   const pending = getPending(userId, conversation.id);
   const typed = input.kind === "message" ? input.text : input.kind === "confirm"
@@ -82,7 +91,7 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
       const [profile, orders] = await Promise.all([getProfile(token), getOrders(token, 3)]);
       transcript.push({
         role: "user",
-        content: [{ type: "text", text: input.text }, { type: "text", text: appState(profile, cart, orders, pending) }],
+        parts: [{ text: input.text }, { text: appState(profile, cart, orders, pending) }],
       });
       const tools = toolsForModel(await mcp.tools());
       await think({ transcript, turnStart, tools, runner, ctx, usage, signal, say, reply });
@@ -94,7 +103,7 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
     }
     // A call without a result would make the saved conversation unusable, so forget such a turn.
     const end = transcript.at(-1);
-    if (end?.role === "assistant" && Array.isArray(end.content) && end.content.some((b) => b.type === "tool_use")) {
+    if (end?.role === "model" && end.parts?.some((p) => p.functionCall)) {
       transcript.length = turnStart;
     }
     if (failure.code !== "CANCELLED") addPart({ type: "error", id: randomUUID(), code: failure.code, message: failure.message });
@@ -129,9 +138,11 @@ interface Thinking {
 
 async function think({ transcript, turnStart, tools, runner, ctx, usage, signal, say, reply }: Thinking): Promise<void> {
   const cardIds: string[] = [];
+  const nameOf = (id: string) => ctx.catalog.get(id)?.name;
+  let searches = 0;
   for (let step = 0; step < MAX_STEPS; step++) {
     let id = randomUUID();
-    let filter = new MarkerFilter();
+    let filter = new MarkerFilter(nameOf);
     let text = "";
     const show = (delta: string) => {
       if (!delta) return;
@@ -141,15 +152,14 @@ async function think({ transcript, turnStart, tools, runner, ctx, usage, signal,
       else reply.parts[at] = { type: "text", id, text };
       ctx.emit({ type: "text", id, delta });
     };
-    const answer = await askClaude({
+    const answer = await askGemini({
       system: SYSTEM_PROMPT, messages: transcript, tools, signal,
       onText: (delta) => show(filter.push(delta)),
-      onNote: (note) => ctx.emit({ type: "note", text: note.slice(0, 200) }),
       onRestart: () => {
         reply.parts = reply.parts.filter((p) => p.id !== id);
         ctx.emit({ type: "discard", id });
         id = randomUUID();
-        filter = new MarkerFilter();
+        filter = new MarkerFilter(nameOf);
         text = "";
       },
     });
@@ -157,30 +167,36 @@ async function think({ transcript, turnStart, tools, runner, ctx, usage, signal,
     cardIds.push(...filter.ids);
     addUsage(usage, answer);
 
-    if (answer.stop_reason === "refusal") {
+    if (answer.stop === "refused") {
       // Forget the whole turn. The cart is read again next time, so nothing real is lost.
       transcript.length = turnStart;
       say("I can't help with that one. I'm happy to find you something to eat, though.");
       return;
     }
-    if (answer.content.length > 0) transcript.push({ role: "assistant", content: answer.content });
-    const calls = answer.content.filter((b) => b.type === "tool_use");
-    if (answer.stop_reason === "tool_use" && calls.length > 0) {
+    if (answer.content.parts?.length) transcript.push(answer.content);
+    const { calls } = answer;
+    if (answer.stop === "done" && calls.length > 0) {
+      searches += calls.filter((c) => c.name === "search_restaurants").length;
       // Always finished, even when the user pressed stop: a call needs its result in the history.
-      transcript.push({ role: "user", content: await runner.runForModel(calls) });
+      const parts: NonNullable<Message["parts"]> = await runner.runForModel(calls);
+      // The model can keep searching for food that is not there, even when it is offered no tools at all.
+      // Words next to the last result do stop it.
+      if (step >= MAX_STEPS - 3) parts.push({ text: ANSWER_NOW });
+      else if (searches >= MAX_SEARCHES) parts.push({ text: STOP_SEARCHING });
+      transcript.push({ role: "user", parts });
       if (signal.aborted) throw new GenieError("CANCELLED", "Stopped.", 499);
     } else {
       if (calls.length > 0) {
         // Cut off in the middle, so the input may be incomplete and must not run.
         transcript.push({
           role: "user",
-          content: calls.map((c) => ({ type: "tool_result" as const, tool_use_id: c.id, is_error: true, content: "This call was cut off and did not run." })),
+          parts: calls.map((c) => ({ functionResponse: { id: c.id, name: c.name, response: { error: "This call was cut off and did not run." } } })),
         });
         say("I got cut off there. Could you say that again?");
       }
       break;
     }
-    const size = answer.usage.input_tokens + (answer.usage.cache_read_input_tokens ?? 0) + (answer.usage.cache_creation_input_tokens ?? 0);
+    const size = answer.usage.promptTokenCount ?? 0;
     if (step === MAX_STEPS - 1 || size > MAX_CONTEXT_TOKENS) {
       say(size > MAX_CONTEXT_TOKENS
         ? "This conversation has become very long. Please start a new one. Your cart comes with you."
@@ -256,8 +272,8 @@ async function place(pending: Pending, runner: ToolRunner, ctx: TurnContext, say
 // ---------- context ----------
 function remember(transcript: Message[], typed: string, answer: string): void {
   transcript.push(
-    { role: "user", content: [{ type: "text", text: typed }] },
-    { role: "assistant", content: [{ type: "text", text: answer }] },
+    { role: "user", parts: [{ text: typed }] },
+    { role: "model", parts: [{ text: answer }] },
   );
 }
 
@@ -266,15 +282,9 @@ export const textOf = (m: ChatMessage) => m.parts.flatMap((p) => (p.type === "te
 /** Tool results of earlier turns, so a card can still show a dish that was found before. */
 function catalogOf(transcript: Message[]): Catalog {
   const catalog = new Catalog();
-  const names = new Map<string, string>();
-  for (const message of transcript) {
-    if (!Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (block.type === "tool_use") names.set(block.id, block.name);
-      if (block.type === "tool_result" && !block.is_error && typeof block.content === "string") {
-        catalog.add(names.get(block.tool_use_id) ?? "", JSON.parse(block.content));
-      }
-    }
+  for (const { functionResponse } of transcript.flatMap((m) => m.parts ?? [])) {
+    // A refusal has another shape, so nothing of it is added.
+    if (functionResponse) catalog.add(functionResponse.name ?? "", functionResponse.response);
   }
   return catalog;
 }

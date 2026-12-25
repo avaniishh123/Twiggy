@@ -24,7 +24,7 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
   useEffect(() => {
     const el = scroller.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages, genie.note]);
+  }, [messages]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();

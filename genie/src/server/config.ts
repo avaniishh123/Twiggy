@@ -4,20 +4,19 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 
-/** Models that take the request shape in claude.ts, with US dollars per million tokens. */
+/** Models that take the request shape in gemini.ts, with US dollars per million tokens. */
 export const MODELS = {
-  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  "gemini-3.5-flash-lite": { input: 0.3, output: 2.5, cacheRead: 0.03 },
+  "gemini-3.1-flash-lite": { input: 0.25, output: 1.5, cacheRead: 0.025 },
 } as const;
 export type ModelId = keyof typeof MODELS;
 
 const flag = z.enum(["true", "false"]).transform((v) => v === "true");
 const Env = z.object({
-  ANTHROPIC_API_KEY: z.string().trim().min(1).optional().catch(undefined),
-  ANTHROPIC_BASE_URL: z.url().default("https://api.anthropic.com"),
-  GENIE_MODEL: z.enum(Object.keys(MODELS) as [ModelId, ...ModelId[]]).default("claude-opus-5-6"),
-  GENIE_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
+  GEMINI_API_KEY: z.string().trim().min(1).optional().catch(undefined),
+  GEMINI_BASE_URL: z.url().default("https://generativelanguage.googleapis.com"),
+  GENIE_MODEL: z.enum(Object.keys(MODELS) as [ModelId, ...ModelId[]]).default("gemini-3.5-flash-lite"),
+  GENIE_THINKING: z.enum(["MINIMAL", "LOW", "MEDIUM", "HIGH"]).default("MEDIUM"),
   GENIE_AI_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   GENIE_AI_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(3),
   GENIE_TURNS_PER_MINUTE: z.coerce.number().int().positive().default(20),

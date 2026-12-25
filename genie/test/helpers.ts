@@ -3,7 +3,7 @@ import { afterAll, expect, inject } from "vitest";
 import type { Part } from "../src/lib/types";
 import { GenieUser, type Turn } from "../testing/client";
 import type { TestProfile } from "../testing/data";
-import type { Script, Step } from "../testing/fake-claude";
+import type { Script, Step } from "../testing/fake-gemini";
 
 export const urls = inject("urls");
 export const db = new pg.Pool({ connectionString: inject("databaseUrl"), max: 2 });
@@ -20,7 +20,7 @@ export async function script(when: string, steps: Step[], faults: Script["faults
 }
 export async function seen(when: string) {
   const r = await fetch(`${urls.fakeUrl}/seen?when=${encodeURIComponent(when)}`);
-  return (await r.json()) as { body: { messages: { role: string; content: unknown }[]; tools: { name: string }[]; [k: string]: unknown }; headers: Record<string, string> }[];
+  return (await r.json()) as { body: { contents: { role: string; parts: { text?: string; [k: string]: unknown }[] }[]; tools: { functionDeclarations: { name: string }[] }[]; [k: string]: unknown }; headers: Record<string, string> }[];
 }
 /** The user types this, and the model answers with these steps. */
 export async function chat(user: GenieUser, text: string, steps: Step[], faults?: Script["faults"]): Promise<Turn> {

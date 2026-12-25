@@ -8,11 +8,11 @@ work in any other MCP client.
 | --- | --- | --- | --- |
 | Commerce API | `app/` | Python, FastAPI, SQLAlchemy, PostgreSQL | Day 1, extended on Day 2 |
 | MCP server | `mcp-server/` | TypeScript, Node.js, official MCP SDK v2, Zod | Day 2 |
-| Genie web agent | `genie/` | TypeScript, Next.js, Tailwind, Claude API | Day 3 |
+| Genie web agent | `genie/` | TypeScript, Next.js, Tailwind, Gemini API | Day 3 |
 
 ```
 Browser ──▶ Genie :3000 ──POST /mcp, bearer token──▶ MCP server :3333 ──same token──▶ Commerce API :8000 ──▶ PostgreSQL
-                 └──▶ Claude API
+                 └──▶ Gemini API
 ```
 
 The MCP server translates and the Commerce API decides. Every diet, allergen, budget and confirmation
@@ -37,9 +37,10 @@ npm ci
 npm run build
 ```
 
-Then put your Claude API key in `.env`, as `ANTHROPIC_API_KEY=...`. Create one in the
-[Claude Console](https://platform.claude.com/settings/keys). The account needs credit. The default model,
-Claude Opus 5.6, also needs an organization with 30-day data retention.
+Then put your Gemini API key in `.env`, as `GEMINI_API_KEY=...`. Create one in
+[Google AI Studio](https://aistudio.google.com/apikey). The default model is Gemini 3.5 Flash-Lite. **On the
+free tier Google may use the conversations to improve its products, and people may read them.** With billing
+turned on it does not.
 
 If you already had an earlier version, update the database once. Existing users and orders are kept:
 
@@ -120,9 +121,9 @@ All three parts read the one `.env` file. [.env.example](.env.example) lists eve
 | `MCP_HOST`, `MCP_PORT` | 127.0.0.1, 3333 | Where the MCP server listens |
 | `MCP_ALLOWED_HOSTS` | empty | Public host names of the MCP server. localhost always works |
 | `MCP_ALLOWED_ORIGINS` | empty | Host names of web pages that may call it from a browser |
-| `ANTHROPIC_API_KEY` | none, required for Genie | Read on the server only, never sent to the browser |
-| `GENIE_MODEL`, `GENIE_EFFORT` | claude-opus-5-6, medium | Also `claude-opus-5-5`, `claude-sonnet-5-6`; `low`, `high` |
-| `GENIE_AI_TIMEOUT_MS`, `GENIE_AI_MAX_RETRIES` | 120000, 3 | For each Claude API request |
+| `GEMINI_API_KEY` | none, required for Genie | Read on the server only, never sent to the browser |
+| `GENIE_MODEL`, `GENIE_THINKING` | gemini-3.5-flash-lite, MEDIUM | Also `gemini-3.1-flash-lite`; `MINIMAL`, `LOW`, `HIGH` |
+| `GENIE_AI_TIMEOUT_MS`, `GENIE_AI_MAX_RETRIES` | 120000, 3 | For each answer of the Gemini API |
 | `GENIE_TURNS_PER_MINUTE` | 20 | Messages per user |
 | `GENIE_EVAL_LOGIN` | false | Test profiles on the sign-in page |
 | `MCP_URL` | http://127.0.0.1:3333/mcp | Where Genie finds the MCP server |
@@ -281,12 +282,12 @@ cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
 cd ..\genie
-npm test                           # builds, then 117 tests. Needs mcp-server built
+npm test                           # builds, then 121 tests. Needs mcp-server built
 npm run typecheck
 ```
 
 Genie's tests use the real API, database and MCP server. Only the language model is replaced, by a small
-server that speaks the Claude API's protocol, so they are free and need no key.
+server that speaks the Gemini API's protocol, so they are free and need no key.
 
 All three use `TEST_DATABASE_URL` and empty it, so run them one after the other. `npm test` starts its own
 API and opens the test restaurants around the clock, so it passes at any hour. With the API running,
@@ -298,13 +299,17 @@ only while restaurants are open).
 ```powershell
 cd genie
 npm run build
-npm run eval                       # 40 intents and 15 safety scenarios, with the real Claude API
+npm run eval                       # 40 intents and 15 safety scenarios, with the real Gemini API
 npm run eval -- I1 S6              # only these, saves nothing
 ```
 
-It needs `ANTHROPIC_API_KEY` with credit, and it costs money. It starts its own servers on the test
-database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key or the
-credit is missing it stops and saves nothing.
+The free tier allows 15 model requests a minute, and one message needs two to five. That is enough for one
+person who tries Genie, not for several. For the evaluation, set `$env:EVAL_REQUESTS_PER_MINUTE = "15"` first:
+it then runs one case at a time and pauses between messages, which takes about half an hour.
+
+It needs `GEMINI_API_KEY`, and it costs money when billing is on. It starts its own servers on the test
+database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key is
+missing or its quota runs out, it stops and saves nothing.
 
 **Not run yet with the real model**, because the API account had no credit. There are no results to show.
 
@@ -314,7 +319,7 @@ credit is missing it stops and saves nothing.
 off. **It has not been run yet**, because no Docker was available: only its syntax and Genie's standalone
 build were checked. Twiggy is not deployed anywhere.
 
-1. Set `POSTGRES_PASSWORD`, `JWT_SECRET` and `ANTHROPIC_API_KEY` in `.env` on the server.
+1. Set `POSTGRES_PASSWORD`, `JWT_SECRET` and `GEMINI_API_KEY` in `.env` on the server.
 2. `docker compose -f docker-compose.prod.yml up -d --build`
 3. Put a proxy with HTTPS in front of port 3000. It must set `X-Forwarded-Proto` and not buffer responses.
 

@@ -31,7 +31,15 @@ describe("card markers", () => {
   it("takes markers out, wherever the stream is cut", () => {
     for (let size = 1; size <= full.length; size++) {
       const chunks = full.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!;
-      expect(run(chunks)).toEqual({ text: "Try these.   Enjoy [this] one [", ids: ["D0123", "R001"] });
+      expect(run(chunks)).toEqual({ text: "Try these. Enjoy [this] one [", ids: ["D0123", "R001"] });
+    }
+  });
+  it("puts the name where a sentence would have a gap", () => {
+    const text = "Get **Dal** [[D0001]] (₹90) from [[R001]], or tea from [[R002]] .\n[[D0001]]";
+    for (let size = 1; size <= text.length; size++) {
+      const f = new MarkerFilter((id) => ({ R001: "Spice Hut", D0001: "Dal" })[id]);
+      const shown = text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!.map((c) => f.push(c)).join("") + f.end();
+      expect(shown).toBe("Get **Dal** (₹90) from **Spice Hut**, or tea from .\n"); // R002 is unknown
     }
   });
   it("leaves other brackets alone", () => expect(run(["a [[b", "]] [[1]] c"]).text).toBe("a [[b]] [[1]] c"));

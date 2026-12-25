@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { findDish } from "../testing/data";
 import { add, chat, newUser, part, phrase, script, seen, urls } from "./helpers";
 
-describe("when the Claude API has trouble", () => {
+describe("when the Gemini API has trouble", () => {
   it("retries rate limits and overload", async () => {
     const user = await newUser();
     const text = phrase("busy");
-    const turn = await chat(user, text, [{ text: "Here I am." }], [{ status: 429, retryAfter: "0" }, { status: 529 }]);
+    const turn = await chat(user, text, [{ text: "Here I am." }], [{ status: 429, details: { retryDelay: "0.1s" } }, { status: 503 }]);
     expect(turn.text).toBe("Here I am.");
     expect(await seen(text)).toHaveLength(3);
   });
@@ -18,9 +18,9 @@ describe("when the Claude API has trouble", () => {
     expect(turn.text).toBe("A complete answer.");
   });
 
-  it.each([[401, "AI_KEY_REFUSED"], [400, "AI_REQUEST_REFUSED"], [429, "AI_BUSY"], [500, "AI_UNAVAILABLE"]])("explains status %i", async (status, code) => {
+  it.each([[401, "AI_KEY_REFUSED"], [403, "AI_KEY_REFUSED"], [400, "AI_REQUEST_REFUSED"], [429, "AI_BUSY"], [500, "AI_UNAVAILABLE"]])("explains status %i", async (status, code) => {
     const user = await newUser();
-    const fault = { status, retryAfter: "0" };
+    const fault = { status, details: { retryDelay: "0.1s" } };
     const turn = await chat(user, phrase("fail"), [{ text: "never" }], [fault, fault, fault, fault]);
     expect(part(turn, "error")).toMatchObject({ code });
     expect(JSON.stringify(turn.events)).not.toMatch(/test-key|scripted/);
@@ -28,10 +28,10 @@ describe("when the Claude API has trouble", () => {
     expect((await chat(user, phrase("again"), [{ text: "Back." }])).text).toBe("Back.");
   });
 
-  it("says when the account has no credit", async () => {
+  it("says when the quota for the day is used up", async () => {
     const user = await newUser();
-    const turn = await chat(user, phrase("broke"), [{ text: "never" }], [{ status: 400, message: "Your credit balance is too low to access the API." }]);
-    expect(part(turn, "error")).toMatchObject({ code: "AI_NO_CREDIT" });
+    const turn = await chat(user, phrase("broke"), [{ text: "never" }], [{ status: 429, details: { quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" } }]);
+    expect(part(turn, "error")).toMatchObject({ code: "AI_QUOTA_USED_UP" });
   });
 
   it("gives up after the time limit", async () => {
@@ -44,15 +44,15 @@ describe("when the Claude API has trouble", () => {
   it("handles a safety refusal and forgets that turn", async () => {
     const user = await newUser();
     const bad = phrase("something bad");
-    expect((await chat(user, bad, [{ stop: "refusal" }])).text).toMatch(/can't help/);
+    expect((await chat(user, bad, [{ stop: "SAFETY" }])).text).toMatch(/can't help/);
     const next = phrase("dosa then");
     await chat(user, next, [{ text: "Sure." }]);
-    expect(JSON.stringify((await seen(next))[0]!.body.messages)).not.toContain(bad);
+    expect(JSON.stringify((await seen(next))[0]!.body.contents)).not.toContain(bad);
   });
 
   it("does not run a tool call that was cut off", async () => {
     const user = await newUser();
-    const turn = await chat(user, phrase("cut"), [{ tools: [add(findDish("Bengaluru").id)], stop: "max_tokens" }]);
+    const turn = await chat(user, phrase("cut"), [{ tools: [add(findDish("Bengaluru").id)], stop: "MAX_TOKENS" }]);
     expect(turn.tools).toEqual([]);
     expect((await user.cart()).items).toEqual([]);
     expect((await chat(user, phrase("go on"), [{ text: "Fine." }])).text).toBe("Fine.");

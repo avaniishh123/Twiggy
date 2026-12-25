@@ -19,7 +19,7 @@ export function Message({ message, genie, details, live }: { message: ChatMessag
     );
   }
   const last = message.parts.at(-1);
-  const waiting = live && (last?.type !== "text" || Boolean(genie.note));
+  const waiting = live && last?.type !== "text";
   return (
     <motion.article aria-label="Genie" className="space-y-3" initial={live ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       {group(message.parts).map((g) =>
@@ -27,7 +27,7 @@ export function Message({ message, genie, details, live }: { message: ChatMessag
       {waiting && (
         <p className="flex items-center gap-2.5 text-sm text-subtle">
           <span aria-hidden className="flex gap-1">{[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-primary" style={{ animationDelay: `${i * 200}ms` }} />)}</span>
-          {genie.note || "Genie is thinking"}
+          Genie is thinking
         </p>
       )}
     </motion.article>

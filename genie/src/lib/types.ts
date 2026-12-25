@@ -155,7 +155,6 @@ export interface Usage {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
-  cache_write_tokens: number;
   estimated_cost_usd: number;
 }
 
@@ -163,7 +162,6 @@ export type ChatEvent =
   | { type: "start"; conversation_id: string; title: string; user: ChatMessage; assistant_id: string }
   | { type: "text"; id: string; delta: string }
   | { type: "discard"; id: string }
-  | { type: "note"; text: string }
   | { type: "part"; part: Part }
   | { type: "cart"; cart: Cart }
   | { type: "pending"; pending: PendingView | null }
