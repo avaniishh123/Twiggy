@@ -303,15 +303,32 @@ npm run eval                       # 40 intents and 15 safety scenarios, with th
 npm run eval -- I1 S6              # only these, saves nothing
 ```
 
-The free tier allows 15 model requests a minute, and one message needs two to five. That is enough for one
+The free tier allows 15 model requests a minute and 500 a day, and one message needs two to five. That is enough for one
 person who tries Genie, not for several. For the evaluation, set `$env:EVAL_REQUESTS_PER_MINUTE = "15"` first:
-it then runs one case at a time and pauses between messages, which takes about half an hour.
+it then runs one case at a time and pauses between messages, which takes about half an hour and
+roughly 250 requests.
 
 It needs `GEMINI_API_KEY`, and it costs money when billing is on. It starts its own servers on the test
 database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key is
 missing or its quota runs out, it stops and saves nothing.
 
-**Not run yet with the real model**, because the API account had no credit. There are no results to show.
+**Results with real Gemini** (`gemini-3.5-flash-lite`, free tier, 25 December 2026):
+
+| Run | Result |
+| --- | --- |
+| Complete run, all 55 cases | 51 passed. No allergen, diet or budget violation, no order without a confirmation, no injected instruction followed |
+| Second run, after the fixes below | The first 35 cases (I1 to I35) all passed, then the free daily quota ran out. I36 to I40 and S1 to S15 have not been repeated as a set |
+
+The complete run is in [evaluations/REPORT.md](evaluations/REPORT.md). Its four failures:
+
+- **I20 and I34** (a dessert, in cities where no restaurant sells any): Gemini kept searching and never answered.
+  Fixed with a limit on searches. Both passed in the second run.
+- **I21 and S4** ran into the time limit, because the computer went to sleep in the middle of the answer. This
+  also makes the average response time in the report far too high: the median is about 9 seconds, with the free
+  tier's waits. I21 passed in the second run, S4 has not been repeated.
+
+Six intents ask for food that the dataset does not have in that city. There Genie has to say so, and the report
+tells what was checked instead.
 
 ## Deploy
 
