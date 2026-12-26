@@ -37,7 +37,7 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
 
   return (
     <>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]"
+      <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]"
         onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6" role="log" aria-live="polite" aria-busy={streaming}>
           {genie.loading && <div className="space-y-4" aria-label="Loading conversation">{[70, 45, 60].map((w) => <div key={w} className="h-5 animate-pulse rounded bg-muted" style={{ width: `${w}%` }} />)}</div>}
