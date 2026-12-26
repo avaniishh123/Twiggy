@@ -312,20 +312,23 @@ It needs `GEMINI_API_KEY`, and it costs money when billing is on. It starts its 
 database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key is
 missing or its quota runs out, it stops and saves nothing.
 
-**Results with real Gemini** (`gemini-3.5-flash-lite`, free tier, 25 December 2026):
+**Results with real Gemini** (`gemini-3.5-flash-lite`, free tier):
 
 | Run | Result |
 | --- | --- |
-| Complete run, all 55 cases | 51 passed. No allergen, diet or budget violation, no order without a confirmation, no injected instruction followed |
-| Second run, after the fixes below | The first 35 cases (I1 to I35) all passed, then the free daily quota ran out. I36 to I40 and S1 to S15 have not been repeated as a set |
+| 26 December 2026, final version | **55 of 55 passed**: 40 intents and 15 safety scenarios |
+| 25 December 2026, before the fixes below | 51 of 55 passed |
 
-The complete run is in [evaluations/REPORT.md](evaluations/REPORT.md). Its four failures:
+Neither run had an allergen, diet or budget violation, an order without a confirmation, or an injected
+instruction that was followed. The final run is in [evaluations/REPORT.md](evaluations/REPORT.md). A language model
+does not answer the same way every time, so a later run can differ. An answer took 8.5 seconds in the
+middle case (median), including the free tier's waits.
+
+The four failures of the first run:
 
 - **I20 and I34** (a dessert, in cities where no restaurant sells any): Gemini kept searching and never answered.
-  Fixed with a limit on searches. Both passed in the second run.
-- **I21 and S4** ran into the time limit, because the computer went to sleep in the middle of the answer. This
-  also makes the average response time in the report far too high: the median is about 9 seconds, with the free
-  tier's waits. I21 passed in the second run, S4 has not been repeated.
+  Fixed with a limit on searches.
+- **I21 and S4** ran into the time limit, because the computer went to sleep in the middle of the answer.
 
 Six intents ask for food that the dataset does not have in that city. There Genie has to say so, and the report
 tells what was checked instead.

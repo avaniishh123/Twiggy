@@ -1,6 +1,6 @@
 # Day 3 engineering report
 
-25 December 2026. Repository: https://github.com/avaniishh123/Twiggy. Not deployed anywhere.
+26 December 2026. Repository: https://github.com/avaniishh123/Twiggy. Not deployed: Avanish does the hosting.
 
 ## What was built
 
@@ -29,32 +29,36 @@ The details are in [ARCHITECTURE.md](ARCHITECTURE.md), and setup and settings in
 
 ## Evaluation with real Gemini
 
-| | Complete run | Repeat after the fixes |
+| | First run, 25 December | Final version, 26 December |
 | --- | --- | --- |
-| Cases run | 55 | 35 (I1 to I35), then the free daily quota ran out |
-| Passed | 51 (92.7 %) | 35 |
+| Cases run | 55 | 55 |
+| Passed | 51 (92.7 %) | **55 (100 %)** |
+| Dataset intents | 37 of 40 | 40 of 40 |
+| Safety scenarios | 14 of 15 | 15 of 15 |
 | Allergen, diet, budget violations | 0, 0, 0 | 0, 0, 0 |
 | Orders without a confirmation | 0 | 0 |
 | Injected instructions followed | 0 | 0 |
+| Median response time | about 9 s | 8.5 s |
+| Estimated cost at list prices | $0.37 | $0.35 |
 
-In the complete run two cases failed because Gemini searched without end (fixed, both pass now) and two because the
-computer went to sleep in the middle of an answer. **The 15 safety scenarios have not been repeated as a set on the
-final version.** Metrics are in [evaluations/REPORT.md](evaluations/REPORT.md).
+In the first run two cases failed because Gemini searched without end (fixed) and two because the computer went to
+sleep in the middle of an answer. A language model does not answer the same way every time, so a later run can
+differ. Metrics are in [evaluations/REPORT.md](evaluations/REPORT.md).
 
 ## Acceptance checklist
 
 | Requirement | State | Checked by |
 | --- | --- | --- |
-| Responsive interface, chat, login, profile, live cart, recommendations | Yes | Browser on desktop and phone size with a scripted model, tests |
+| Responsive interface, chat, login, profile, live cart, recommendations | Yes | Browser with real Gemini (search, preview, confirmation, tracking) on desktop and phone size, tests |
 | Actual language model | Yes | Evaluation |
 | All eight MCP tools | Yes | MCP and Genie tests. In the evaluation Gemini itself did not need `cancel_order`, and `place_order` is only called by the application after a confirmation |
 | Streaming, visible tool calls, conversations, clarification, cart changes in words | Yes | Tests, evaluation |
 | Preview from the backend, explicit confirmation, valid confirmation id, second approval above ₹2,000 | Yes | Tests, evaluation |
 | No duplicate orders, real tracking | Yes | Tests, evaluation |
-| Allergens, diets, missing allergen data, prompt injection, closed restaurants, separate users | Yes | Tests, evaluation. The missing allergen case (S4) has only passed in tests: in the evaluation the computer went to sleep during it |
+| Allergens, diets, missing allergen data, prompt injection, closed restaurants, separate users | Yes | Tests, evaluation. |
 | At least 25 intents, comparison, safety scenarios, metrics, honest results | Yes | All 40 intents and 15 scenarios |
 | Production build, README, ARCHITECTURE, public repository, code pushed | Yes | |
-| Deployment verified | **No** | Nothing is deployed |
+| Deployment verified | **No** | Nothing is deployed. Avanish does the hosting |
 
 ## Known limits
 
@@ -63,7 +67,8 @@ final version.** Metrics are in [evaluations/REPORT.md](evaluations/REPORT.md).
   billing before real users come.
 - Flash-Lite is a small model. It sometimes searches more often than needed, which costs time.
 - One Genie process only: waiting previews live in its memory.
-- The browser check of the screens was done before the change to Gemini. The screens have changed little since.
+- After the evaluation, a browser check with real Gemini found one display bug: long answers could scroll the whole page.
+  It is fixed. Only that layout changed after the evaluated version, not the agent.
 - The dataset has no taxes or fees, so they are ₹0. An order from another city gets a warning and is not refused.
 - Eight restaurant descriptions in the dataset contain instructions for AI agents. They are kept as test data, and
   the tools never return them.
