@@ -32,10 +32,11 @@ interface Turn {
   input: ChatInput["input"];
   emit: (event: ChatEvent) => void;
   signal: AbortSignal;
+  kept?: { city: string; weather: Weather } | null;
 }
 
 /** One user message or button press, from start to saved conversation. */
-export async function runTurn({ token, userId, conversation, input, emit, signal }: Turn): Promise<void> {
+export async function runTurn({ token, userId, conversation, input, emit, signal, kept }: Turn): Promise<void> {
   const messages = conversation.messages as ChatMessage[];
   // Conversations from before the change to Gemini have another format. They go on without that memory.
   const transcript = (conversation.transcript as Message[]).filter((m) => Array.isArray(m.parts));
@@ -96,7 +97,7 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
       const home = cities.find((c) => c.name === profile.city);
       const served = home?.served ?? null;
       const about = cities.find((c) => c.served && input.text.toLowerCase().includes(c.name.toLowerCase())) ?? home;
-      const weather = about && asksAboutWeather(input.text) ? await getWeather(about) : null;
+      const weather = about && asksAboutWeather(input.text) ? (kept?.city === about.name ? kept.weather : await getWeather(about)) : null;
       transcript.push({
         role: "user",
         parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) + weatherNote(about?.name, weather) + friendsNote(input.text) }],

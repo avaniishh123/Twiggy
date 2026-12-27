@@ -1,4 +1,5 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import type { City } from "@/lib/types";
 import { getConfig } from "./config";
@@ -15,8 +16,9 @@ export const WEATHER_DISHES: Record<Mood, string[]> = {
   mild: ["Pani Puri", "Veg Dum Biryani", "Hyderabadi Chicken Biryani", "Kadai Paneer", "Mysore Masala Dosa", "Chole Bhature", "Dabeli", "Veg Hakka Noodles", "Rava Upma", "Paneer Butter Masala"],
 };
 
-const Answer = z.object({
-  current: z.object({ temperature_2m: z.number(), apparent_temperature: z.number(), precipitation: z.number(), weather_code: z.number() }),
+const degrees = z.number().min(-70).max(70);
+export const Answer = z.object({
+  current: z.object({ temperature_2m: degrees, apparent_temperature: degrees, precipitation: z.number().min(0), weather_code: z.number().int().min(0).max(99) }),
 });
 
 /** WMO weather codes, https://open-meteo.com/en/docs */
@@ -62,6 +64,25 @@ async function ask({ lat, lng }: City): Promise<Weather | null> {
   } catch (error) {
     // The page and the chat work without it.
     log("warn", "weather_unavailable", { reason: error instanceof Error ? error.name : "unknown" });
+    return null;
+  }
+}
+
+// ---------- from the browser ----------
+// A free host shares its address with other sites, so the weather service may refuse it. The visitor's
+// browser then asks instead, and the answer is kept in a cookie. It counts for this visitor only.
+const COOKIE = "twiggy_weather";
+const Kept = Answer.extend({ city: z.string(), at: z.number() });
+
+export async function keepWeather(city: string, answer: z.infer<typeof Answer>): Promise<void> {
+  (await cookies()).set(COOKIE, JSON.stringify({ city, at: Date.now(), current: answer.current }), { httpOnly: true, sameSite: "strict", path: "/", maxAge: FRESH_MS / 1000 });
+}
+
+export async function keptWeather(): Promise<{ city: string; weather: Weather } | null> {
+  try {
+    const kept = Kept.parse(JSON.parse((await cookies()).get(COOKIE)?.value ?? ""));
+    return Date.now() - kept.at < FRESH_MS ? { city: kept.city, weather: read(kept) } : null;
+  } catch {
     return null;
   }
 }

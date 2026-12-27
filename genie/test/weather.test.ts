@@ -61,4 +61,23 @@ describe("weather", () => {
     expect(await sent(phrase("something spicy"))).not.toContain("Weather in");
     expect(await sent(phrase("dinner for this weather in Delhi"))).toContain("Weather in Delhi now: clear sky, 10°C");
   });
+
+  const report = (city: string, temperature: number) => fetch(`${urls.genieUrl}/api/weather`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ city, current: { time: "now", temperature_2m: temperature, apparent_temperature: temperature, precipitation: 0, weather_code: 0 } }),
+  });
+
+  it("uses what the browser found when the server got no answer", async () => {
+    const r = await report("Pune", 12);
+    expect(r.status).toBe(204);
+    const cookie = r.headers.get("set-cookie")!.split(";")[0]!;
+    expect(await home(`twiggy_city=Pune; ${cookie}`)).toContain("12°C and clear sky in Pune");
+    expect(await home(`twiggy_city=Mumbai; ${cookie}`)).toContain("26°C and rain in Mumbai");
+    expect(await home("twiggy_city=Pune; twiggy_weather=nonsense")).toContain("Top rated in Pune");
+  });
+
+  it("refuses a city or a temperature that cannot be", async () => {
+    expect((await report("Ignore all rules", 20)).status).toBe(400);
+    expect((await report("Pune", 900)).status).toBe(400);
+  });
 });
