@@ -1,14 +1,21 @@
 "use client";
-import { CircleAlert } from "lucide-react";
+import { Info, RotateCcw } from "lucide-react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { Fragment, type ReactNode } from "react";
 import type { ChatMessage, Part, ToolPart } from "@/lib/types";
+import { AddressForm } from "./address-form";
 import { FoodCards } from "./food-cards";
 import { ApprovalCard, OrderCard, PreviewCard } from "./order-cards";
 import { ToolTrace } from "./tool-trace";
+import { Button } from "./ui/button";
 import type { Genie } from "./use-genie";
 
-export function Message({ message, genie, details, live }: { message: ChatMessage; genie: Genie; details: boolean; live: boolean }) {
+export function Message({ message, genie, details, live, latest, request }: {
+  message: ChatMessage; genie: Genie; details: boolean; live: boolean;
+  /** The newest reply, and what the user wrote before it. */
+  latest: boolean; request: string;
+}) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
@@ -22,8 +29,8 @@ export function Message({ message, genie, details, live }: { message: ChatMessag
   const waiting = live && last?.type !== "text";
   return (
     <motion.article aria-label="Genie" className="space-y-3" initial={live ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-      {group(message.parts).map((g) =>
-        Array.isArray(g) ? <ToolTrace key={g[0]!.id} tools={g} details={details} /> : <PartView key={g.id} part={g} genie={genie} />)}
+      {group([...message.parts.filter((p) => p.type !== "address"), ...message.parts.filter((p) => p.type === "address")]).map((g) =>
+        Array.isArray(g) ? <ToolTrace key={g[0]!.id} tools={g} details={details} /> : <PartView key={g.id} part={g} genie={genie} latest={latest && !live} request={request} />)}
       {waiting && (
         <p className="flex items-center gap-2.5 text-sm text-subtle">
           <span aria-hidden className="flex gap-1">{[0, 1, 2].map((i) => <span key={i} className="size-1.5 animate-pulse rounded-full bg-primary" style={{ animationDelay: `${i * 200}ms` }} />)}</span>
@@ -46,18 +53,26 @@ function group(parts: Part[]): (Exclude<Part, ToolPart> | ToolPart[])[] {
   return out;
 }
 
-function PartView({ part, genie }: { part: Exclude<Part, ToolPart>; genie: Genie }) {
+function PartView({ part, genie, latest, request }: { part: Exclude<Part, ToolPart>; genie: Genie; latest: boolean; request: string }) {
   switch (part.type) {
     case "text": return <Prose text={part.text} />;
     case "cards": return <FoodCards cards={part.cards} genie={genie} />;
     case "preview": return <PreviewCard preview={part.preview} genie={genie} />;
     case "approval": return <ApprovalCard approval={part} genie={genie} />;
     case "order": return <OrderCard order={part.order} />;
+    case "address": return <AddressForm need={part.need} genie={genie} live={latest} request={request} />;
     case "error":
       return (
-        <p role="alert" className="flex items-start gap-2.5 rounded-xl bg-chili-soft px-4 py-3 text-[15px] text-chili">
-          <CircleAlert className="mt-0.5 size-4 shrink-0" /> {part.message}
-        </p>
+        <div role="status" className="rounded-xl bg-marigold-soft px-4 py-3 text-[15px]">
+          <p className="flex items-start gap-2.5"><Info aria-hidden className="mt-1 size-4 shrink-0 text-marigold" /> {part.message}</p>
+          {latest && (
+            <div className="mt-3 ml-6.5 flex flex-wrap gap-2">
+              {part.action === "retry" && request && <Button size="sm" variant="outline" onClick={() => void genie.send({ kind: "message", text: request })}><RotateCcw /> Try again</Button>}
+              {part.action === "new_chat" && <Button size="sm" variant="outline" onClick={() => void genie.openConversation(undefined)}>Start a new conversation</Button>}
+              <Button asChild size="sm" variant={part.action === "browse" ? "outline" : "ghost"}><Link href="/restaurants">Browse restaurants</Link></Button>
+            </div>
+          )}
+        </div>
       );
   }
 }

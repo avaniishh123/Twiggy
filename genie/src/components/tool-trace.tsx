@@ -1,5 +1,5 @@
 "use client";
-import { Check, ChevronDown, LoaderCircle, ShieldAlert, X } from "lucide-react";
+import { Check, ChevronDown, Info, LoaderCircle, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ToolPart, ToolStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -7,12 +7,12 @@ import { cn } from "@/lib/utils";
 const DOING: Record<string, string> = {
   search_restaurants: "Searching restaurants", get_menu: "Reading the menu", add_to_cart: "Updating your cart",
   view_cart: "Checking your cart", preview_order: "Preparing the order preview", place_order: "Placing your order",
-  track_order: "Checking your order", cancel_order: "Cancelling the order",
+  track_order: "Checking your order", cancel_order: "Cancelling the order", save_delivery_details: "Saving where you are",
 };
 const STATUS: Record<ToolStatus, { label: string; icon: typeof Check; style: string }> = {
   running: { label: "Running", icon: LoaderCircle, style: "text-subtle [&_svg]:animate-spin" },
   ok: { label: "Success", icon: Check, style: "text-primary" },
-  error: { label: "Refused or failed", icon: X, style: "text-chili" },
+  error: { label: "Not possible", icon: Info, style: "text-marigold" },
   blocked: { label: "Held back by a safety rule", icon: ShieldAlert, style: "text-marigold" },
 };
 
@@ -35,7 +35,7 @@ export function ToolTrace({ tools, details }: { tools: ToolPart[]; details: bool
               {open && (
                 <dl className="mt-2 ml-6.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px] text-subtle">
                   <dt>Tool</dt><dd className="font-mono text-foreground">{t.name}</dd>
-                  <dt>Status</dt><dd className="text-foreground">{label}{t.code && ` (${t.code})`}</dd>
+                  <dt>Status</dt><dd className="text-foreground">{label}</dd>
                   <dt>Input</dt><dd className="font-mono text-foreground [overflow-wrap:anywhere]">{JSON.stringify(t.input)}</dd>
                 </dl>
               )}

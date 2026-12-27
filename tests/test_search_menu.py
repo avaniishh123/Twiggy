@@ -102,3 +102,10 @@ def test_detail_and_missing(client):
     assert client.get("/api/dishes/D2").json()["allergens"] == ["peanut"]
     for path in ("restaurants/X", "restaurants/X/dishes", "dishes/X"):
         assert client.get(f"/api/{path}").status_code == 404
+
+
+def test_top_dishes_match_the_filters_and_count_sizes_once(client):
+    for r in client.get("/api/restaurants", params={"diet": "veg", "page_size": 100}).json()["items"]:
+        menu = client.get(f"/api/restaurants/{r['id']}/dishes", params={"diet": "veg", "page_size": 100}).json()["items"]
+        assert 1 <= len(r["top_dishes"]) == len(set(r["top_dishes"])) <= 3
+        assert all(any(d["name"].startswith(name) for d in menu) for name in r["top_dishes"])

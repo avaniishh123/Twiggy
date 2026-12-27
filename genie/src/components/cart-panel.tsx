@@ -4,12 +4,13 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { rupees } from "@/lib/utils";
 import { Bill } from "./order-cards";
-import type { Genie } from "./use-genie";
+import { DishPicture } from "./dish-picture";
+import { useShop } from "./shop";
 
 /** Shows the backend's cart. Every button sends a change and shows what came back. */
-export function CartPanel({ genie, onCheckout, bare }: { genie: Genie; onCheckout: () => void; bare?: boolean }) {
-  const { cart, changeCart } = genie;
-  const busy = genie.cartBusy || genie.streaming;
+export function CartPanel({ onCheckout, bare, locked }: { onCheckout: () => void; bare?: boolean; locked?: boolean }) {
+  const { cart, changeCart, cartBusy } = useShop();
+  const busy = cartBusy || Boolean(locked);
   return (
     <div className="flex h-full flex-col">
       {!bare && <h2 className="px-5 pt-5 pb-4 text-xl font-semibold">Your cart</h2>}
@@ -18,7 +19,7 @@ export function CartPanel({ genie, onCheckout, bare }: { genie: Genie; onCheckou
       ) : cart.items.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-subtle">
           <ShoppingBag className="size-8" />
-          <p>Your cart is empty. Ask Genie for something, and it will show up here.</p>
+          <p>Your cart is empty. Add a dish, or ask Genie for something, and it will show up here.</p>
         </div>
       ) : (
         <>
@@ -29,17 +30,20 @@ export function CartPanel({ genie, onCheckout, bare }: { genie: Genie; onCheckou
             <ul className="mt-3">
               <AnimatePresence initial={false}>
                 {cart.items.map((item) => (
-                  <motion.li key={item.dish_id} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="border-t py-3">
+                  <motion.li key={item.dish_id} layout initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -28 }} transition={{ duration: 0.2 }} className="flex gap-3 border-t py-3">
+                    <DishPicture name={item.name} className="size-14" />
+                    <div className="min-w-0 flex-1">
                     <div className="flex justify-between gap-3">
                       <span className="font-medium">{item.name}</span>
                       <span className="tabular shrink-0">{rupees(item.line_total)}</span>
                     </div>
                     <div className="mt-2 flex items-center gap-1">
                       <Button size="iconSm" variant="outline" disabled={busy} aria-label={`One less ${item.name}`} onClick={() => void changeCart(item.dish_id, item.quantity - 1, "set")}><Minus /></Button>
-                      <span className="tabular w-8 text-center font-semibold" aria-label={`Quantity ${item.quantity}`}>{item.quantity}</span>
+                      <motion.span key={item.quantity} initial={{ scale: 1.5 }} animate={{ scale: 1 }} transition={{ duration: 0.18 }} className="tabular w-8 text-center font-semibold" aria-label={`Quantity ${item.quantity}`}>{item.quantity}</motion.span>
                       <Button size="iconSm" variant="outline" disabled={busy || item.quantity >= 20} aria-label={`One more ${item.name}`} onClick={() => void changeCart(item.dish_id, item.quantity + 1, "set")}><Plus /></Button>
                       <span className="tabular ml-2 text-sm text-subtle">{rupees(item.unit_price)} each</span>
                       <Button size="iconSm" variant="danger" className="ml-auto" disabled={busy} aria-label={`Remove ${item.name}`} onClick={() => void changeCart(item.dish_id, 0, "set")}><Trash2 /></Button>
+                    </div>
                     </div>
                   </motion.li>
                 ))}

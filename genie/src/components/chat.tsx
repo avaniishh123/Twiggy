@@ -1,18 +1,19 @@
 "use client";
-import { ArrowUp, Square } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ArrowUp, Mic, PackageCheck, Square } from "lucide-react";
+import { motion } from "framer-motion";
+import { type FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import type { Profile } from "@/lib/types";
+import { cravings } from "@/lib/ideas";
+import type { ChatMessage, Profile } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { GenieMark } from "./marks";
 import { Message } from "./message";
+import { type OrderNews, useShop } from "./shop";
 import type { Genie } from "./use-genie";
+import { useListening } from "./use-voice";
 
-const IDEAS = [
-  "Something spicy under ₹300 that arrives in 30 minutes",
-  "Find me the best-rated biryani",
-  "A light lunch, nothing fried",
-  "Where is my order?",
-];
+const textOf = (m?: ChatMessage) => m?.parts.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
 
 export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; profile: Profile; details: boolean; onEditDiet: () => void }) {
   const [text, setText] = useState("");
@@ -20,11 +21,24 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
   const follow = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const { messages, streaming, send } = genie;
+  const { news } = useShop();
+  const [notes, setNotes] = useState<(OrderNews & { after: string | undefined })[]>([]);
+  const [ideas, setIdeas] = useState<string[]>([]);
+  useEffect(() => setIdeas([...cravings(new Date().getHours()), "Where is my order?"]), []);
+  const lastId = messages.at(-1)?.id;
+  const lastSeen = useRef(lastId);
+  lastSeen.current = lastId;
+  // News about an order goes into the chat, below what was said last.
+  useEffect(() => {
+    if (news) setNotes((all) => (all.some((n) => n.id === news.id) ? all : [...all, { ...news, after: lastSeen.current }]));
+  }, [news]);
+  const warn = useCallback((message: string) => void toast(message), []);
+  const voice = useListening(setText, warn);
 
   useEffect(() => {
     const el = scroller.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, notes]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -53,10 +67,10 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
                 </p>
               )}
               <ul className="mt-7 grid gap-2 sm:grid-cols-2">
-                {IDEAS.map((idea) => (
+                {ideas.map((idea) => (
                   <li key={idea}>
                     <button type="button" onClick={() => void send({ kind: "message", text: idea })}
-                      className="h-full w-full rounded-xl border bg-surface px-4 py-3 text-left text-[15px] transition-colors hover:border-primary">{idea}</button>
+                      className="h-full w-full rounded-xl border bg-surface px-4 py-3 text-left text-[15px] transition hover:-translate-y-0.5 hover:border-primary active:scale-[.98]">{idea}</button>
                   </li>
                 ))}
               </ul>
@@ -64,17 +78,24 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
           )}
           <div className="space-y-6">
             {messages.map((m, i) => (
-              <Message key={m.id} message={m} genie={genie} details={details} live={streaming && i === messages.length - 1} />
+              <Fragment key={m.id}>
+                <Message message={m} genie={genie} details={details} live={streaming && i === messages.length - 1} latest={i === messages.length - 1} request={textOf(messages[i - 1])} />
+                {notes.filter((n) => n.after === m.id).map((n) => <News key={n.id} text={n.text} />)}
+              </Fragment>
             ))}
+            {notes.filter((n) => !messages.some((m) => m.id === n.after)).slice(-1).map((n) => <News key={n.id} text={n.text} />)}
           </div>
         </div>
       </div>
       <form onSubmit={submit} className="mx-auto w-full max-w-3xl px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
         <div className="flex items-end gap-2 rounded-2xl border bg-surface p-2 shadow-sm focus-within:border-primary">
-          <textarea ref={input} rows={1} value={text} maxLength={2000} aria-label="Message Genie" placeholder="Tell Genie what you'd like"
+          <textarea ref={input} rows={1} value={text} maxLength={2000} aria-label="Message Genie" placeholder={voice.listening ? "Listening…" : "Tell Genie what you'd like"}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
             className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 outline-none placeholder:text-subtle" />
+          {voice.supported && !streaming && (
+            <Button size="icon" variant="ghost" aria-pressed={voice.listening} aria-label={voice.listening ? "Stop listening" : "Speak your message"} onClick={voice.toggle} className={cn(voice.listening && "animate-pulse bg-chili-soft text-chili")}><Mic /></Button>
+          )}
           {streaming
             ? <Button size="icon" variant="outline" aria-label="Stop" onClick={genie.stop}><Square /></Button>
             : <Button size="icon" type="submit" aria-label="Send" disabled={!text.trim()}><ArrowUp /></Button>}
@@ -83,3 +104,9 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
     </>
   );
 }
+
+const News = ({ text }: { text: string }) => (
+  <motion.p role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex w-fit items-center gap-2.5 rounded-xl bg-leaf px-4 py-2.5 text-[15px] font-medium">
+    <PackageCheck aria-hidden className="size-4 shrink-0 text-primary" /> {text}
+  </motion.p>
+);

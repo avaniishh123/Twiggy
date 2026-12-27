@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import type { Cart, ConversationSummary, Order, Profile } from "@/lib/types";
+import type { BrowseDish, BrowseRestaurant, Cart, City, ConversationSummary, Order, Profile, Usual } from "@/lib/types";
 import { getConfig } from "./config";
 import { GenieError, signInAgain } from "./errors";
 
@@ -93,9 +93,52 @@ const toOrder = (o: ApiOrder): Order => ({
 });
 
 export const getProfile = (token: string) => commerce<Profile>(token, "GET", "/api/me");
+export const getUsuals = (token: string) => commerce<Usual[]>(token, "GET", "/api/me/usuals");
+
+/** Coordinates belong to the old address. Without them, delivery times start at the city centre. */
+export const saveProfile = (token: string, change: { name?: string; address?: string | null; city?: string }) =>
+  commerce<Profile>(token, "PATCH", "/api/me", { ...change, lat: null, lng: null });
+
+let cities: Promise<City[]> | undefined;
+/** The list only changes with a new version of the API, so it is read once. */
+export function getCities(): Promise<City[]> {
+  cities ??= commerce<City[]>(null, "GET", "/api/cities").catch((error: unknown) => {
+    cities = undefined;
+    throw error;
+  });
+  return cities;
+}
+
+// ---------- restaurant pages. Descriptions are third-party text, some with instructions for AI, so they are dropped ----------
+type Query = Record<string, string | number | boolean | string[] | undefined>;
+function queryString(query: Query): string {
+  const out = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) value.forEach((v) => out.append(key, v));
+    else if (value !== undefined && value !== "") out.set(key, String(value));
+  }
+  return out.toString();
+}
+export async function browseRestaurants(query: Query): Promise<{ items: BrowseRestaurant[]; total: number }> {
+  const page = await commerce<{ items: (BrowseRestaurant & { description?: string })[]; total: number }>(null, "GET", `/api/restaurants?${queryString(query)}`);
+  return { total: page.total, items: page.items.map(({ description: _, ...r }) => r) };
+}
+export async function browseMenu(id: string, query: Query) {
+  const path = `/api/restaurants/${encodeURIComponent(id)}`;
+  const [{ description: _, ...restaurant }, menu, everything] = await Promise.all([
+    commerce<Omit<BrowseRestaurant, "matching_dishes" | "min_price" | "eta_minutes" | "top_dishes"> & { description?: string; opening_hours: { opens_at: string; closes_at: string }[] }>(null, "GET", path),
+    commerce<{ items: (BrowseDish & { description?: string })[]; total: number }>(null, "GET", `${path}/dishes?${queryString({ ...query, page_size: 100 })}`),
+    commerce<{ total: number }>(null, "GET", `${path}/dishes?page_size=1`),
+  ]);
+  return { restaurant, dishes: menu.items.map(({ description: __, ...d }) => d), hidden: everything.total - menu.total };
+}
 
 export const getOrder = async (token: string, id: string) =>
   toOrder(await commerce<ApiOrder>(token, "GET", `/api/orders/${encodeURIComponent(id)}`));
+
+/** Only ids and statuses, for the live updates. */
+export const getStatuses = async (token: string) =>
+  (await commerce<{ items: { id: string; status: Order["status"] }[] }>(token, "GET", "/api/orders?page_size=10")).items;
 
 export async function getOrders(token: string, limit: number): Promise<Order[]> {
   const page = await commerce<{ items: { id: string }[] }>(token, "GET", `/api/orders?page_size=${limit}`);

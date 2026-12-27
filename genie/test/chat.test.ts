@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { TOOL_NAMES } from "@/server/agent/tools";
+import { SAVE_DELIVERY, TOOL_NAMES } from "@/server/agent/tools";
 import { findDish, restaurants } from "../testing/data";
 import { add, chat, newUser, part, phrase, script, seen, urls } from "./helpers";
 
 describe("the agent and the MCP server", () => {
-  it("offers the model all eight tools, and never a confirmation id", async () => {
+  it("offers the model all eight MCP tools and its own one for the address, and never a confirmation id", async () => {
     const user = await newUser();
     const text = phrase("hello");
     const turn = await chat(user, text, [{ text: "Hi!" }]);
     expect(turn.text).toBe("Hi!");
     const [request] = await seen(text);
-    expect(request!.body.tools[0]!.functionDeclarations.map((t) => t.name)).toEqual([...TOOL_NAMES]);
+    expect(request!.body.tools[0]!.functionDeclarations.map((t) => t.name)).toEqual([...TOOL_NAMES, SAVE_DELIVERY]);
     expect(JSON.stringify(request!.body).includes("confirmation_id")).toBe(false);
     expect(request!.headers["x-goog-api-key"]).toBe("test-key");
     expect(JSON.stringify(request!.body)).not.toContain(user.token);

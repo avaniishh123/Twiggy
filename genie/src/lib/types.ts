@@ -132,7 +132,10 @@ export type Part =
   | { type: "preview"; id: string; preview: Preview }
   | { type: "approval"; id: string; ref: string; total: number; threshold: number }
   | { type: "order"; id: string; order: Order }
-  | { type: "error"; id: string; code: string; message: string };
+  /** A small form in the chat, shown when an order or a search needs to know where the user is. */
+  | { type: "address"; id: string; need: "address" | "city" }
+  /** `code` is for tests and logs. The page never shows it. */
+  | { type: "error"; id: string; code: string; message: string; action: "retry" | "browse" | "new_chat" };
 
 export interface ChatMessage {
   id: string;
@@ -165,6 +168,7 @@ export type ChatEvent =
   | { type: "part"; part: Part }
   | { type: "cart"; cart: Cart }
   | { type: "pending"; pending: PendingView | null }
+  | { type: "profile"; profile: Profile }
   | { type: "done"; usage: Usage; state: OrderState }
   | { type: "failed"; code: string; message: string };
 
@@ -189,7 +193,11 @@ export type ChatInput = z.infer<typeof ChatInput>;
 
 export const DIETS = ["veg", "jain", "eggetarian", "nonveg"] as const;
 export const ALLERGENS = ["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"] as const;
-export const CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"] as const;
+/** Where restaurants deliver. The full list of cities that a user can choose comes from GET /api/cities. */
+export const SERVED_CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"] as const;
+export const CUISINES = ["Biryani", "North Indian", "South Indian", "Chinese", "Street Food", "Seafood", "Healthy", "Desserts"] as const;
+
+export interface City { name: string; state: string; aliases: string[]; served: boolean; lat: number; lng: number }
 
 export interface Profile {
   id: string;
@@ -207,4 +215,19 @@ export interface ConversationSummary {
   id: string;
   title: string;
   updated_at: string;
+}
+/** One of the user's most ordered dishes that they can still eat. */
+export interface Usual {
+  restaurant_id: string; restaurant_name: string; dish_id: string; name: string; price: number;
+  times_ordered: number; usual_quantity: number; city: string;
+}
+
+// ---------- restaurant pages ----------
+export interface BrowseRestaurant {
+  id: string; name: string; city: string; cuisine: string; price_band: number; rating: number; is_open: boolean;
+  matching_dishes: number; min_price: number; eta_minutes: number | null; top_dishes: string[];
+}
+export interface BrowseDish {
+  id: string; name: string; category: string; food_type: "veg" | "egg" | "nonveg"; jain_friendly: boolean;
+  spice_level: number; allergens: string[] | null; price: number; prep_minutes: number; rating: number | null;
 }

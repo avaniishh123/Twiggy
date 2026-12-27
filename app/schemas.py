@@ -175,6 +175,7 @@ class RestaurantListItem(RestaurantOut):
     min_price: Money = Field(description="Cheapest dish that matches the dish filters")
     distance_km: float | None
     eta_minutes: int | None = Field(description="Fastest matching dish plus travel")
+    top_dishes: list[str] = Field(description="Names of the 3 best-rated matching dishes, without their size")
 
 
 class RestaurantDetail(RestaurantOut):

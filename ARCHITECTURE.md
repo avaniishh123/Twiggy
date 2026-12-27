@@ -1,21 +1,24 @@
 # Architecture
 
+```mermaid
+flowchart TD
+  B[Browser] -->|HTTPS, cookie| P
+  C[Claude Desktop, Cursor, MCP Inspector, automated tests] -->|"/mcp, bearer token"| P
+  subgraph one[One container]
+    P["deploy/start.mjs: one public port"]
+    P -->|everything else| G["Genie and web app (genie/, Next.js)"]
+    P -->|"/mcp, /api/eval/token"| M["MCP server (mcp-server/, TypeScript): translates, no rules"]
+    G -->|"/mcp, the user's token"| M
+    G -->|login, profile, history, pages| A
+    M -->|the same token| A["Commerce API (app/, FastAPI): every rule and decision"]
+  end
+  G -->|chat| L[Gemini API]
+  A -->|SQL| D[(PostgreSQL)]
 ```
-Browser ──▶ Genie (genie/, Next.js) ──▶ Gemini API
-                │
-                │        Claude Desktop, Cursor, MCP Inspector
-                ▼                │
-        ┌────────────────────────┘
-        │  POST /mcp   Authorization: Bearer <token>
-        ▼
-MCP server (mcp-server/, TypeScript)          translates, holds no business rules, no database access
-        │  HTTP        the same bearer token
-        ▼
-Commerce API (app/, FastAPI)                  every rule and every decision
-        │  SQL
-        ▼
-PostgreSQL                                    transactions, row locks, unique constraints
-```
+
+On a developer's computer the three parts run in three terminals, without `start.mjs`. In the container it passes each part
+only the secrets it needs: the database address and `JWT_SECRET` go to the API, the Gemini key to Genie, and none to the
+MCP server. If one part stops, the container stops, and the host starts it again.
 
 **Why two services.** Day 1 already had a tested Python API. The MCP server is a separate Node.js
 service, so it can use the official TypeScript SDK without a rewrite.
@@ -30,6 +33,7 @@ server could be skipped by calling the API directly.
 | `app/services/guardrails.py` | Diet, allergen and budget rules |
 | `app/services/orders.py` | Preview, confirmation, placing, cancelling, status changes |
 | `app/services/cart.py` | Every change to a cart |
+| `app/cities.py`, `data/cities.json` | All cities a user can live in, and the six where restaurants deliver |
 | `app/services/pricing.py`, `eta.py`, `hours.py` | Bill, delivery time, opening hours |
 | `app/routers/personal.py` | Search and menu with the user's profile applied |
 | `app/routers/evaluation.py` | `POST /api/eval/token` |
@@ -38,6 +42,72 @@ server could be skipped by calling the API directly.
 | `mcp-server/src/tools/` | The eight tools. `define.ts` adds identity, errors and logging to all of them |
 | `mcp-server/src/schemas.ts` | Output schemas. They also decide what an agent never sees |
 | `mcp-server/src/commerceClient.ts` | The only code that talks to the API |
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o| diet_preferences : has
+  users ||--o| carts : "one cart"
+  users ||--o{ orders : places
+  users ||--o{ order_confirmations : "previews"
+  users ||--o{ conversations : "chats"
+  restaurants ||--o{ opening_hours : opens
+  restaurants ||--o{ dishes : offers
+  restaurants |o--o{ carts : "one per cart"
+  restaurants ||--o{ orders : cooks
+  carts ||--o{ cart_items : holds
+  dishes ||--o{ cart_items : in
+  orders ||--|{ order_items : "copied name and price"
+  dishes ||--o{ order_items : was
+  orders ||--|{ order_status_history : "every change"
+  orders |o--o| order_confirmations : "used once"
+  users { uuid id PK
+    string email UK
+    string password_hash "Argon2id"
+    string city
+    string address }
+  diet_preferences { uuid user_id PK
+    string diet "veg jain eggetarian nonveg"
+    array allergens
+    decimal default_budget }
+  dishes { string id PK
+    string food_type "veg egg nonveg"
+    bool jain_friendly
+    array allergens "NULL means unknown"
+    int spice_level
+    decimal price
+    int prep_minutes }
+  orders { uuid id PK
+    string status
+    decimal total "checked: adds up"
+    int eta_minutes }
+  order_confirmations { uuid id PK
+    string token_hash UK
+    string cart_fingerprint
+    timestamp expires_at
+    timestamp consumed_at
+    uuid order_id UK }
+```
+
+The database enforces what must never go wrong, even if the code has a bug: one cart per user, one restaurant per cart (a single
+column), one order per confirmation, known allergens only, and a total that adds up. An order copies names and prices, so a
+later menu change does not rewrite it. All tables are in `app/models.py`, their changes in `alembic/versions/`.
+
+## Trade-offs
+
+| Decision | What it gives | What it costs |
+| --- | --- | --- |
+| Rules in the API, not in the MCP server or the prompt | No client can go around them | Each tool call is one more network step |
+| Separate MCP server in TypeScript | The official SDK, and Genie uses the same tools as everyone else | Two languages in one project |
+| Token checked with the API on every MCP request | A deleted user is out at once | One extra request per call |
+| Confirmation id kept from the model | A model cannot confirm by itself | Genie needs its own code to understand a yes |
+| Unknown allergens are refused | Safe for people with allergies | Some harmless dishes would be hidden |
+| Gemini Flash-Lite | Free tier, fast | Sometimes repeats searches or answers vaguely, so code limits and checks it |
+| Previews and MCP sessions in memory | Simple, no Redis | One process only, and a restart needs a new preview |
+| All parts in one container | One address, free hosting is enough, nothing else is public | The parts cannot be scaled separately |
+| Order updates by looking at the database every 2 seconds | No message broker | Does not suit thousands of open pages |
+| Drawn pictures and CSS 3D | No licences, small download | No real photos |
 
 ## Authentication
 
@@ -147,8 +217,31 @@ than that, on purpose, so that a demo does not take an hour.
 | `genie/src/server/agent/tools.ts` | Every tool call goes through here: Genie's own rules, the trace, the state |
 | `genie/src/server/agent/confirm.ts`, `pending.ts` | What counts as a yes; the preview that waits for it |
 | `genie/src/server/agent/prompt.ts`, `cards.ts` | The system prompt; dish and restaurant cards |
+| `genie/src/server/agent/address.ts` | Decides whether the user really typed an address before it is saved |
+| `genie/src/server/agent/friendly.ts` | Turns every error code into words for the user |
+| `genie/src/server/viewer.ts` | Who looks at a page, which city they browse, which food fits them |
+| `genie/src/app/(shop)/`, `genie/`, `welcome/`, `login/` | The pages |
 | `genie/src/app/api/` | The routes the browser uses |
-| `genie/src/components/` | The page. `use-genie.ts` holds its state |
+| `genie/src/components/` | `shop.tsx` holds what all pages share (cart, profile, live orders), `use-genie.ts` the chat |
+| `genie/scripts/draw-food.mjs` | Draws the 46 dish pictures in `genie/public/food/` |
+
+## Pages
+
+| Address | Sign-in | What |
+| --- | --- | --- |
+| `/` | no | Hero with search, cuisines, "order it again", top restaurants |
+| `/restaurants`, `/restaurants/[id]` | no | Search with filters in the address; menu |
+| `/genie` | yes | The chat |
+| `/welcome` | yes | Three steps after signing up. Each can be skipped |
+
+The restaurant pages are drawn on the server from the public catalogue, with the signed-in user's diet and
+allergens as filters. Restaurant descriptions are dropped there, because some contain instructions for AI. A
+request from another page to the chat goes through `sessionStorage`, not the address, so that no link can make
+Genie act for whoever opens it.
+
+The 3D hero and the tilting cards are CSS transforms. The pointer only sets two CSS variables, so nothing is
+drawn again by React, and there is no 3D library. `prefers-reduced-motion` switches all movement off. Sounds are
+made with WebAudio, so there are no audio files.
 
 ## Frontend
 
@@ -160,7 +253,8 @@ lists, so an answer can never add HTML or links.
 
 Login returns the Commerce API's token. Genie's server puts it in an `httpOnly`, `SameSite=Strict` cookie
 that page scripts cannot read, and sends it on to the MCP server and the API. The user id comes only from
-that token. The model has no tool input for a user id, and never sees the token, email or street address.
+that token. The model has no tool input for a user id, and never sees the token or email. It
+sees a street address only when the user types it into the chat.
 Requests that change something are refused when they come from another web site.
 
 ## One message
@@ -168,8 +262,8 @@ Requests that change something are refused when they come from another web site.
 1. Checks: token, message size, messages per minute, and one turn at a time per user, because all of a
    user's conversations share one cart.
 2. If a preview is waiting, plain code decides whether the message confirms it. If so, no model is called.
-3. Otherwise the message goes to Gemini with the eight tools and a fresh `<app_state>`: profile, real cart,
-   recent orders. So a cart changed with buttons is never out of date for the model.
+3. Otherwise the message goes to Gemini with the eight tools, `save_delivery_details` and a fresh `<app_state>`:
+   profile, real cart, recent orders, usual dishes, and whether restaurants deliver in the user's city. So a cart changed with buttons is never out of date for the model.
 4. Gemini answers with text or tool calls. Genie runs the calls through MCP and sends back the results, up to
    12 rounds.
 5. The conversation is saved.
@@ -194,9 +288,25 @@ of 12 rounds one that tells it to answer.
 ## Streaming
 
 `POST /api/chat` answers with Server-Sent Events: `text` pieces, `part` (a tool call, card,
-preview or order; the same id again means an update), `cart`, `pending`, `done`. A tool call is sent as
+preview, order or address form; the same id again means an update), `cart`, `pending`, `profile`, `done`. A tool call is sent as
 `running` when it starts and again with the true status, duration and result. **Stop** ends the model's
 answer, but a tool call that has started is finished and saved.
+
+`GET /api/orders/live` is a second stream. It looks at the user's orders every two seconds and sends each change
+of status, so the page never asks. It ends when no order is moving, and the browser connects again after a break.
+
+## Addresses from the chat
+
+`save_delivery_details` is Genie's own tool. It is not on the MCP server, whose eight tools stay as the brief
+describes them. Code checks the model's input against what the user typed in this conversation: each number has
+to match exactly, and a word may differ by one or two letters, so "Hyderanad" can become "Hyderabad". So neither
+a menu nor the model can redirect food. A city alone never replaces a saved address, and a preview with the old
+address is dropped.
+
+## Errors
+
+Codes are for programs and logs. `friendly.ts` holds the words that the user sees, with a next step: try again,
+browse the restaurants, or start a new conversation. An unknown code gets a general sentence.
 
 ## Conversation state
 

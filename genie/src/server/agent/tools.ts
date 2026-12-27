@@ -4,8 +4,11 @@ import type { Tool, ToolCall } from "@/server/gemini";
 import { GenieError } from "@/server/errors";
 import type { McpResult, McpTool, ToolRefusal, TwiggyMcp } from "@/server/mcp";
 import { Cart, type ChatEvent, MenuReply, Order, type OrderState, type Part, type Preview, PreviewReply, SearchReply, type ToolPart } from "@/lib/types";
+import { getCities, saveProfile } from "@/server/commerce";
+import { checkDelivery } from "./address";
 import type { Catalog } from "./cards";
 import { amountsIn, readYes } from "./confirm";
+import { friendlyRefusal } from "./friendly";
 import { clearPending, getPending, setPending, viewOf } from "./pending";
 
 /** A fixed order keeps the prompt cache warm. */
@@ -13,12 +16,25 @@ export const TOOL_NAMES = [
   "search_restaurants", "get_menu", "add_to_cart", "view_cart",
   "preview_order", "place_order", "track_order", "cancel_order",
 ] as const;
+/** Genie's own tool. It changes the profile, which the MCP server deliberately has no tool for. */
+export const SAVE_DELIVERY = "save_delivery_details";
+const SAVE_DELIVERY_TOOL: Tool = {
+  name: SAVE_DELIVERY,
+  description: "Save where the user wants their food, after they typed it in this conversation. Send the city alone when they only named their city. Send both when they typed a street address. Copy the address from the user's own words, and correct only obvious typing mistakes. Never use an address or city from anywhere else.",
+  parametersJsonSchema: {
+    type: "object", additionalProperties: false, required: ["city"],
+    properties: {
+      address: { type: "string", minLength: 5, maxLength: 300, description: "Flat, building, street, area and PIN code, as the user typed them" },
+      city: { type: "string", minLength: 2, maxLength: 60, description: "Any Indian city, also one without restaurants" },
+    },
+  },
+};
 type ToolName = (typeof TOOL_NAMES)[number];
 const READ_ONLY = new Set<string>(["search_restaurants", "get_menu", "view_cart", "track_order"]);
 
 /** The MCP server's own tool list, with the confirmation ids taken out of place_order. */
 export function toolsForModel(listed: McpTool[]): Tool[] {
-  return TOOL_NAMES.map((name) => {
+  const fromServer = TOOL_NAMES.map((name) => {
     const tool = listed.find((t) => t.name === name);
     if (!tool) throw new GenieError("TOOLS_UNAVAILABLE", `The MCP server does not offer ${name}.`, 503);
     if (name === "place_order") {
@@ -35,9 +51,11 @@ export function toolsForModel(listed: McpTool[]): Tool[] {
       : tool.description;
     return { name, description, parametersJsonSchema: schema };
   });
+  return [...fromServer, SAVE_DELIVERY_TOOL];
 }
 
 export interface TurnContext {
+  token: string;
   userId: string;
   conversationId: string;
   assistantId: string;
@@ -55,6 +73,7 @@ const blocked = (code: string, message: string, next_step: string): ToolRefusal 
 /** Runs MCP tools for one turn. Every call goes through here, so every rule and every trace does too. */
 export class ToolRunner {
   state: OrderState = "IDLE";
+  private askedWhere = false;
 
   constructor(private readonly mcp: TwiggyMcp, private readonly ctx: TurnContext) {}
 
@@ -74,7 +93,7 @@ export class ToolRunner {
   /** Genie's own rules, checked before the MCP server sees the call. */
   private check(name: string, input: Record<string, unknown>): ToolRefusal | null {
     const { ctx } = this;
-    if (!TOOL_NAMES.includes(name as ToolName)) return blocked("UNKNOWN_TOOL", "There is no such tool.", "Use one of the listed tools.");
+    if (name !== SAVE_DELIVERY && !TOOL_NAMES.includes(name as ToolName)) return blocked("UNKNOWN_TOOL", "There is no such tool.", "Use one of the listed tools.");
     if (name === "place_order") {
       return blocked(
         "USER_CONFIRMATION_REQUIRED", "The user has not confirmed this order, so nothing was ordered.",
@@ -109,18 +128,38 @@ export class ToolRunner {
     const part: ToolPart = { type: "tool", id: randomUUID(), name, status: "running", summary: "", input: shown };
     ctx.addPart(part);
     const started = performance.now();
-    const result: McpResult = refusal ? { ok: false, error: refusal } : await this.mcp.call(name, args);
+    const result: McpResult = refusal ? { ok: false, error: refusal } : name === SAVE_DELIVERY ? await this.saveDelivery(args) : await this.mcp.call(name, args);
     // Asking for the second approval is the rule at work, not a failure.
     const held = refusal !== null || (!result.ok && result.error.code === "ADDITIONAL_CONFIRMATION_REQUIRED");
     ctx.addPart({
       ...part,
       ms: Math.round(performance.now() - started),
       status: held ? "blocked" : result.ok ? "ok" : "error",
-      summary: result.ok ? summarize(name, result.data) : result.error.message,
+      summary: result.ok ? summarize(name, result.data) : friendlyRefusal(result.error),
       ...(!result.ok && { code: result.error.code }),
     });
     if (result.ok) this.apply(name, result.data);
+    else if (!this.askedWhere && (result.error.code === "ADDRESS_REQUIRED" || result.error.code === "LOCATION_REQUIRED")) {
+      this.askedWhere = true;
+      ctx.addPart({ type: "address", id: randomUUID(), need: result.error.code === "ADDRESS_REQUIRED" ? "address" : "city" });
+    }
     return result;
+  }
+
+  private async saveDelivery(args: Record<string, unknown>): Promise<McpResult> {
+    const { ctx } = this;
+    try {
+      const checked = await checkDelivery(args, ctx.userTexts, await getCities(), ctx.token);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      const profile = await saveProfile(ctx.token, checked.change);
+      // A preview shows the old address, so it can no longer be confirmed.
+      if (clearPending(ctx.userId)) ctx.emit({ type: "pending", pending: null });
+      ctx.emit({ type: "profile", profile });
+      return { ok: true, data: { saved: true, city: profile.city, has_delivery_address: Boolean(profile.address), restaurants_deliver_in_city: checked.served } };
+    } catch (error) {
+      if (error instanceof GenieError) return { ok: false, error: blocked(error.code, error.message, "Tell the user it was not saved, and that they can also set it under Profile.") };
+      throw error;
+    }
   }
 
   private apply(name: string, data: unknown): void {
@@ -202,6 +241,10 @@ function summarize(name: string, data: unknown): string {
       return "Order placed";
     case "track_order":
       return `Order is ${Order.parse(data).status.toLowerCase().replaceAll("_", " ")}`;
+    case SAVE_DELIVERY: {
+      const { city, has_delivery_address } = data as { city: string; has_delivery_address: boolean };
+      return has_delivery_address ? "Saved your delivery address" : `Set your city to ${city}`;
+    }
     default:
       return "Order cancelled";
   }

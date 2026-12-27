@@ -1,5 +1,5 @@
 /**
- *   npm run eval                 all 40 intents and the 15 safety scenarios, then writes evaluations/
+ *   npm run eval                 all 40 intents, 15 safety scenarios and 6 conversations, then writes evaluations/
  *   npm run eval -- I1 I4 S6     only these, and writes nothing
  *
  * Uses the real Gemini API (this costs money), the real MCP server, API and database. Every case gets
@@ -57,7 +57,7 @@ async function pace() {
 class NotRunnable extends Error {}
 
 async function runCase(c: Case): Promise<Result> {
-  const user = await GenieUser.create(urls, c.profile);
+  const user = c.newcomer ? await GenieUser.signUp(urls) : await GenieUser.create(urls, c.profile);
   const turns: Turn[] = [];
   const failed: string[] = [];
   const notes: string[] = [];

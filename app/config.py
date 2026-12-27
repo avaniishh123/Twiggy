@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +35,17 @@ class Settings(BaseSettings):
 
     # POST /api/eval/token, which the automated tests need. Turn off in real production.
     eval_token_enabled: bool = True
+    # The seed script makes the public demo accounts from the README. Only for demos.
+    demo_accounts: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def use_our_driver(cls, url: str) -> str:
+        """Hosts hand out postgres:// or postgresql://, which SQLAlchemy opens with another driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url.removeprefix(prefix)
+        return url
 
 
 @lru_cache

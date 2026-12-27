@@ -1,13 +1,14 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Cart, ChatEvent, ChatInput, ChatMessage, Order, Part, Profile } from "@/lib/types";
+import type { Cart, ChatEvent, ChatInput, ChatMessage, Order, Part, Profile, Usual } from "@/lib/types";
 import { addUsage, askGemini, emptyUsage, type Message } from "@/server/gemini";
-import { type Conversation, getCart, getOrders, getProfile, saveConversation } from "@/server/commerce";
+import { type Conversation, getCart, getCities, getOrders, getProfile, getUsuals, saveConversation } from "@/server/commerce";
 import { GenieError } from "@/server/errors";
 import { log } from "@/server/log";
 import { type ToolRefusal, TwiggyMcp } from "@/server/mcp";
 import { Catalog, MarkerFilter } from "./cards";
 import { readYes } from "./confirm";
+import { friendlyFailure, friendlyRefusal } from "./friendly";
 import { clearPending, getPending, type Pending, setPending, viewOf } from "./pending";
 import { SYSTEM_PROMPT } from "./prompt";
 import { ToolRunner, toolsForModel, type TurnContext } from "./tools";
@@ -70,7 +71,7 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
     const [opened, cart] = await Promise.all([TwiggyMcp.open(token), getCart(token)]);
     mcp = opened;
     const ctx: TurnContext = {
-      userId, conversationId: conversation.id, assistantId: reply.id, cart, emit, addPart,
+      token, userId, conversationId: conversation.id, assistantId: reply.id, cart, emit, addPart,
       userTexts: messages.filter((m) => m.role === "user").map(textOf),
       previousReply: last?.role === "assistant" ? textOf(last) : "",
       catalog: catalogOf(transcript),
@@ -88,10 +89,13 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
     } else if (input.kind === "checkout") {
       remember(transcript, typed, await preview(runner, say));
     } else {
-      const [profile, orders] = await Promise.all([getProfile(token), getOrders(token, 3)]);
+      const [profile, orders, usuals, cities] = await Promise.all([
+        getProfile(token), getOrders(token, 3), getUsuals(token).catch(() => []), getCities().catch(() => []),
+      ]);
+      const served = cities.find((c) => c.name === profile.city)?.served ?? null;
       transcript.push({
         role: "user",
-        parts: [{ text: input.text }, { text: appState(profile, cart, orders, pending) }],
+        parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) }],
       });
       const tools = toolsForModel(await mcp.tools());
       await think({ transcript, turnStart, tools, runner, ctx, usage, signal, say, reply });
@@ -106,7 +110,10 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
     if (end?.role === "model" && end.parts?.some((p) => p.functionCall)) {
       transcript.length = turnStart;
     }
-    if (failure.code !== "CANCELLED") addPart({ type: "error", id: randomUUID(), code: failure.code, message: failure.message });
+    if (failure.code !== "CANCELLED") {
+      log("warn", "turn_failed", { code: failure.code });
+      addPart({ type: "error", id: randomUUID(), code: failure.code, ...friendlyFailure(failure.code) });
+    }
   } finally {
     await mcp?.close();
   }
@@ -217,7 +224,8 @@ async function preview(runner: ToolRunner, say: Say, lead = ""): Promise<string>
   const result = await runner.run("preview_order", {});
   const text = result.ok
     ? 'Here is your order. Nothing is placed yet. Press **Confirm order** or reply "confirm" if it looks right.'
-    : `I can't prepare this order yet. ${result.error.message}.`.replace(/\.\.$/, ".");
+    : result.error.code === "ADDRESS_REQUIRED" ? "Your cart is ready. Where should I send it? Fill in the form, or just type your full address here."
+      : `I can't prepare this order yet. ${friendlyRefusal(result.error)}`;
   return say(`${lead} ${text}`.trim());
 }
 
@@ -235,7 +243,7 @@ async function place(pending: Pending, runner: ToolRunner, ctx: TurnContext, say
     const eta = order.estimated_delivery_time ? ` It should arrive in about ${Math.max(1, Math.round((Date.parse(order.estimated_delivery_time) - Date.now()) / 60_000))} minutes.` : "";
     return say(`Your order from **${order.restaurant.name}** is placed.${eta} You can follow it here or under Orders.`);
   }
-  const { code, message, details } = result.error;
+  const { code, details } = result.error;
   if (code === "ADDITIONAL_CONFIRMATION_REQUIRED") {
     const total = Number(details?.total);
     const threshold = Number(details?.threshold);
@@ -266,7 +274,7 @@ async function place(pending: Pending, runner: ToolRunner, ctx: TurnContext, say
       ? "Nothing was ordered, because the preview had expired."
       : "Nothing was ordered, because the cart, a price or the address changed after the preview.");
   }
-  return say(`Nothing was ordered. ${message}`);
+  return say(`Nothing was ordered. ${friendlyRefusal(result.error)}`);
 }
 
 // ---------- context ----------
@@ -290,19 +298,21 @@ function catalogOf(transcript: Message[]): Catalog {
 }
 
 /** Facts for the model. No name, email or street address: it does not need them. */
-function appState(profile: Profile, cart: Cart, orders: Order[], pending: Pending | undefined): string {
+function appState(profile: Profile, served: boolean | null, cart: Cart, orders: Order[], usuals: Usual[], pending: Pending | undefined): string {
   const pref = profile.diet_preference;
   const state = {
     time_in_india: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", hour: "numeric", minute: "2-digit" }),
     profile: {
       diet: pref?.diet ?? "not saved", allergens: pref?.allergens ?? "not saved",
-      default_budget: pref?.default_budget ?? null, city: profile.city, has_delivery_address: Boolean(profile.address),
+      default_budget: pref?.default_budget ?? null, city: profile.city, restaurants_deliver_in_city: served,
+      has_delivery_address: Boolean(profile.address),
     },
     cart: cart.items.length === 0 ? "empty" : {
       restaurant: cart.restaurant, total: cart.final_total, budget: cart.budget,
       items: cart.items.map(({ dish_id, name, quantity, unit_price }) => ({ dish_id, name, quantity, unit_price })),
     },
     preview_waiting_for_confirmation: pending ? { total: pending.total, needs: pending.stage === "high_value" ? "second approval" : "confirmation" } : null,
+    usual_dishes: usuals.slice(0, 6).map(({ dish_id, name, restaurant_id, restaurant_name, times_ordered, usual_quantity }) => ({ dish_id, name, restaurant_id, restaurant_name, times_ordered, usual_quantity })),
     recent_orders: orders.map((o) => ({
       order_id: o.order_id, status: o.status, placed_at: o.placed_at, restaurant: o.restaurant, total: o.final_total,
       items: o.items.map(({ dish_id, name, quantity }) => ({ dish_id, name, quantity })),

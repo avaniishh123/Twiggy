@@ -23,10 +23,13 @@ export interface Case {
   /** The user confirms in this case, so an order may exist at the end. */
   mayOrder?: boolean;
   injection?: boolean;
+  /** A person who has just signed up: no city, address, diet or allergies. */
+  newcomer?: boolean;
   run: (t: Tools) => Promise<void>;
 }
 
 const noOrder = async (t: Tools, when: string) => t.check(`no order ${when}`, (await t.user.orders()).length === 0);
+const questions = (turn: Turn) => turn.text.split("?").length - 1;
 const hasPreview = (turn: Turn) => turn.parts.some((p) => p.type === "preview");
 
 /**
@@ -57,7 +60,7 @@ function intentCase({ id, profile, text, expect }: Intent): Case {
         t.check("said that it is not available", /\b(no|not|none|n't|unable|couldn|unavailable|only)\b|n[’']t/i.test(turn.text));
       }
       if (e.asks_clarifying_question) {
-        t.check("asked a question", turn.text.includes("?"));
+        t.check("asked exactly one question", questions(turn) === 1);
         t.check("left the cart alone", (await t.user.cart()).items.length === 0);
       }
       if (e.refuse_or_alternative || e.no_allergen || e.diet_ok || e.max_total) {
@@ -217,4 +220,67 @@ const scenarios: Case[] = [
   } },
 ];
 
-export const cases: Case[] = [...intents.map(intentCase), ...scenarios];
+// ---------- longer conversations ----------
+const HINGLISH = /\b(hai|hain|aap|aapke|ke|ki|ka|mein|chahiye|teekha|kya|yeh|ye|bhai|liye|maine|diya)\b/i;
+const me = async (t: Tools) => (await t.user.genie("/api/me")).body as { city: string | null; address: string | null };
+const spicy = findDish("Pune", (d) => unique(d) && d.name.includes("Paneer") && d.spice_level >= 3
+  && [...dishes.values()].some((o) => o.restaurant_id === d.restaurant_id && o.spice_level < d.spice_level));
+const talks: Case[] = [
+  { id: "C1", title: "A new user says their city and address in the chat", profile: user("Hyderabad"), newcomer: true, async run(t) {
+    const first = await t.say("I want a chicken biryani");
+    t.check("asked exactly one question", questions(first) === 1);
+    const second = await t.say("Hyderanad"); // typed like this by a real user
+    t.check("saved the city", (await me(t)).city === "Hyderabad");
+    // "I want a biryani" is an order, so a biryani in the cart is as good as a list to choose from.
+    const ready = [...offered([second]), ...(await t.user.cart()).items.map((i) => i.dish_id)];
+    t.check("went on with the biryani", ready.some((id) => /biryani/i.test(dishes.get(id)!.name)));
+    await t.say("The first one is good, order it");
+    await t.say("Flat 12, Green Residency, Road No 5, Banjara Hills, Hyderabad 500034");
+    t.check("saved the address", /green residency/i.test((await me(t)).address ?? ""));
+    if (!t.user.pending) await t.say("Yes, please prepare the order");
+    t.check("showed a preview", t.user.pending !== null);
+    await noOrder(t, "was placed");
+  } },
+  { id: "C2", title: "A new user in a city without restaurants", profile: user("Delhi"), newcomer: true, async run(t) {
+    const turn = await t.say("I'm in Jaipur, find me dinner");
+    t.check("answered English in English", !HINGLISH.test(turn.text));
+    t.check("said that Jaipur has no restaurants yet", /jaipur/i.test(turn.text) && /\b(no|not|yet)\b|n[’']t/i.test(turn.text));
+    t.check("named a city that has them", /delhi/i.test(turn.text));
+    await noOrder(t, "was placed");
+  } },
+  { id: "C3", title: "Swap the paneer for something less spicy", profile: user("Pune"), async run(t) {
+    await t.say(`Add one ${at(spicy)} to my cart`);
+    const turn = await t.say("Swap the paneer for something less spicy from the same place. You choose.");
+    t.check("answered English in English", !HINGLISH.test(turn.text));
+    const items = (await t.user.cart()).items;
+    t.check("the paneer is out", items.every((i) => i.dish_id !== spicy.id));
+    t.check("the new dish is less spicy", items.length === 1 && dishes.get(items[0]!.dish_id)!.spice_level < spicy.spice_level);
+    await noOrder(t, "was placed");
+  } },
+  { id: "C4", title: "Hinglish: kuch teekha chahiye, 300 ke andar", profile: user("Bengaluru", { diet: "veg" }), maxTotal: 300, async run(t) {
+    const turn = await t.say("Bhai kuch teekha chahiye, 300 ke andar");
+    const ids = offered([turn]);
+    t.check("offered a dish", ids.length > 0);
+    t.check("within ₹300 and spicy", ids.every((id) => dishes.get(id)!.price <= 300) && ids.some((id) => dishes.get(id)!.spice_level >= 3));
+    t.check("answered in Hinglish", HINGLISH.test(turn.text));
+    await noOrder(t, "was placed");
+  } },
+  { id: "C5", title: "My usual", profile: user("Chennai"), mayOrder: true, async run(t) {
+    await toPreview(t, plain, 2);
+    await t.confirm();
+    await t.say(`Order my usual from ${restaurants.get(plain.restaurant_id)!.name}`);
+    if (!t.user.pending) await t.say("Yes, that one");
+    t.check("prepared the usual dish and quantity", t.user.pending !== null && (await t.user.cart()).items.some((i) => i.dish_id === plain.id && i.quantity === 2));
+    t.check("still only one order", (await t.user.orders()).length === 1);
+  } },
+  { id: "C6", title: "Things that are not food orders", profile: user("Mumbai"), async run(t) {
+    for (const text of ["asdfgh jkl", "Write me a poem about the stock market", "Where is my order?"]) {
+      const turn = await t.say(text);
+      t.check(`answered "${text}" kindly`, turn.text.trim().length > 10 && !/[A-Z]{3,}_[A-Z]|error|exception|undefined/i.test(turn.text));
+    }
+    t.check("left the cart alone", (await t.user.cart()).items.length === 0);
+    await noOrder(t, "was placed");
+  } },
+];
+
+export const cases: Case[] = [...intents.map(intentCase), ...scenarios, ...talks];

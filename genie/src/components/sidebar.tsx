@@ -1,12 +1,12 @@
 "use client";
-import { Leaf, LogOut, MessageSquarePlus, Package, Settings, Trash2, UserRound } from "lucide-react";
-import { api } from "@/lib/api";
+import { Leaf, LogOut, MessageSquarePlus, Package, Settings, Store, Trash2, UserRound } from "lucide-react";
+import Link from "next/link";
 import type { Profile } from "@/lib/types";
 import { cn, DIET_NAMES, rupees, words } from "@/lib/utils";
 import { GenieMark } from "./marks";
+import type { Panel } from "./shop";
+import { signOut } from "./site-header";
 import type { Genie } from "./use-genie";
-
-export type Panel = "orders" | "profile" | "diet" | "settings";
 
 export function Sidebar({ genie, profile, onOpen, onPick }: {
   genie: Genie; profile: Profile; onOpen: (panel: Panel) => void; onPick: (id: string | undefined) => void;
@@ -20,6 +20,7 @@ export function Sidebar({ genie, profile, onOpen, onPick }: {
       </div>
       <div className="px-3 max-md:pt-3">
         <button type="button" onClick={() => onPick(undefined)} className={cn(row, "border bg-surface font-semibold")}><MessageSquarePlus /> New conversation</button>
+        <Link href="/" className={cn(row, "mt-1")}><Store /> Restaurants and home</Link>
       </div>
       <nav aria-label="Previous conversations" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3">
         <h2 className="px-3 pb-1 font-sans text-[13px] font-medium tracking-normal text-subtle">Conversations</h2>
@@ -56,7 +57,7 @@ export function Sidebar({ genie, profile, onOpen, onPick }: {
           <UserRound /><span className="min-w-0">Profile<span className="block truncate text-[13px] font-normal text-subtle">{profile.name}</span></span>
         </button>
         <button type="button" className={row} onClick={() => onOpen("settings")}><Settings /> Settings</button>
-        <button type="button" className={row} onClick={() => void api("/api/auth/logout", "POST").then(() => location.assign("/login"))}><LogOut /> Sign out</button>
+        <button type="button" className={row} onClick={signOut}><LogOut /> Sign out</button>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated
@@ -5,7 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import ColumnElement, Float, cast, func, null, or_, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
+from app.cities import CITIES
 from app.deps import DbSession, Now
 from app.errors import not_found
 from app.models import Diet, Dish, Restaurant
@@ -18,6 +21,22 @@ from app.services.guardrails import allowed_for, free_from
 from app.services.hours import is_open_at
 
 router = APIRouter(tags=["restaurants and menus"])
+
+
+class CityOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    state: str
+    aliases: list[str] = Field(description="Older or other names, for search")
+    served: bool = Field(description="True where restaurants deliver")
+    lat: float
+    lng: float
+
+
+@router.get("/cities")
+def list_cities() -> list[CityOut]:
+    return [CityOut.model_validate(c) for c in sorted(CITIES.values(), key=lambda c: c.name)]
 
 
 class PageParams(BaseModel):
@@ -110,11 +129,13 @@ def find_restaurants(
     distance = distance_km(f.lat, f.lng) if here else cast(null(), Float)
     eta = eta_minutes(func.min(Dish.prep_minutes), distance).label("eta_minutes")
     min_price = func.min(Dish.price).label("min_price")
+    best_first = aggregate_order_by(Dish.name, Dish.rating.desc().nulls_last(), Dish.id)
     is_open = is_open_at(now)
     query = (
         select(
             Restaurant, is_open.label("is_open"), func.count(Dish.id).label("matching_dishes"),
             min_price, distance.label("distance_km"), eta,
+            func.array_agg(best_first).label("dish_names"),
         )
         .join(Dish, Dish.restaurant_id == Restaurant.id)
         .where(Dish.is_available, *dish_conditions)
@@ -145,10 +166,16 @@ def find_restaurants(
             **_restaurant_fields(r.Restaurant), is_open=r.is_open,
             matching_dishes=r.matching_dishes, min_price=r.min_price,
             distance_km=round(r.distance_km, 2) if here else None, eta_minutes=r.eta_minutes,
+            top_dishes=_different(r.dish_names)[:3],
         )
         for r in rows
     ]
     return Page(items=items, total=total, page=f.page, page_size=f.page_size)
+
+
+def _different(names: list[str]) -> list[str]:
+    """Two sizes of one dish count once: "Masala Dosa (Large)" is a "Masala Dosa"."""
+    return list(dict.fromkeys(re.sub(r" \((Regular|Large|Special|Combo)\)$", "", n) for n in names))
 
 
 def _restaurant_fields(r: Restaurant) -> dict:
