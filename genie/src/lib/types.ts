@@ -231,3 +231,13 @@ export interface BrowseDish {
   id: string; name: string; category: string; food_type: "veg" | "egg" | "nonveg"; jain_friendly: boolean;
   spice_level: number; allergens: string[] | null; price: number; prep_minutes: number; rating: number | null;
 }
+
+/** Ordering with friends. Holds names and dishes, never a diet, an allergy or an address. */
+export interface Group {
+  code: string; status: "OPEN" | "CLOSED" | "EXPIRED";
+  restaurant_id: string; restaurant_name: string; restaurant_is_open: boolean;
+  host_name: string; is_host: boolean;
+  people: { name: string; is_you: boolean; is_host: boolean; subtotal: number; picks: { id: number; dish_id: string; name: string; quantity: number; line_total: number }[] }[];
+  subtotal: number; taxes: number; delivery_fee: number; total: number;
+  order_status: OrderStatus | null;
+}

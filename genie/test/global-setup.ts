@@ -15,6 +15,7 @@ export default async function setup(project: TestProject) {
   const base = {
     GEMINI_API_KEY: "test-key", GEMINI_BASE_URL: fake.url, GENIE_AI_TIMEOUT_MS: "4000", GENIE_AI_MAX_RETRIES: "2",
     GENIE_TURNS_PER_MINUTE: "10000", GENIE_EVAL_LOGIN: "true",
+    WEATHER_URL: `${fake.url}/forecast`,
   };
   const [genieUrl, bareUrl, brokenUrl] = await Promise.all([
     stack.genie(base),

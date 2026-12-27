@@ -342,3 +342,43 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (Index(None, "user_id", "updated_at"),)
+
+
+class GroupOrder(Base):
+    """A list that friends fill through a shared link. The host puts it in their own cart at the end."""
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(32), unique=True)  # random, whoever has it can join
+    host_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    closed_at: Mapped[datetime | None]
+
+    host: Mapped[User] = relationship()
+    restaurant: Mapped[Restaurant] = relationship()
+    picks: Mapped[list["GroupPick"]] = relationship(
+        cascade="all, delete-orphan", order_by="GroupPick.id"
+    )
+
+
+class GroupPick(Base):
+    """One dish that one person wants."""
+
+    __tablename__ = "group_picks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("group_orders.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id", ondelete="CASCADE"))
+    quantity: Mapped[int] = mapped_column(SmallInteger)
+
+    user: Mapped[User] = relationship()
+    dish: Mapped[Dish] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "user_id", "dish_id"),
+        CheckConstraint("quantity BETWEEN 1 AND 20", name="quantity_range"),
+    )

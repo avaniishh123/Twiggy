@@ -1,3 +1,5 @@
+export const WEATHER_IDEA = "What suits the weather right now?";
+
 /** Suggestions for the time of day, in the user's own clock. The last one of each is Hinglish. */
 export function cravings(hour: number): string[] {
   if (hour >= 5 && hour < 11) return ["A light South Indian breakfast", "Something filling under ₹200", "Garam nashta chahiye, jaldi se"];

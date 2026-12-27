@@ -40,6 +40,13 @@ export async function startFakeGemini() {
       const when = new URL(request.url, "http://x").searchParams.get("when");
       return json(200, seen.filter((s) => s.when === when));
     }
+    // Also the weather, for tests: it rains in Mumbai (latitude 19) and is cold in Delhi (28). Elsewhere it is not known.
+    if (request.url?.startsWith("/forecast")) {
+      const lat = Number(new URL(request.url, "http://x").searchParams.get("latitude"));
+      const current = Math.floor(lat) === 28 ? { temperature_2m: 9.6, apparent_temperature: 7, precipitation: 0, weather_code: 0 }
+        : { temperature_2m: 26.4, apparent_temperature: 29, precipitation: 2.1, weather_code: 63 };
+      return [19, 28].includes(Math.floor(lat)) ? json(200, { current }) : json(500, {});
+    }
     if (!/^\/v1\/models\/[\w.-]+:streamGenerateContent/.test(request.url ?? "")) return json(404, {});
 
     const body = JSON.parse(raw) as { contents: Content[] };

@@ -7,9 +7,11 @@ import { Hero } from "@/components/hero";
 import { NotHereYet, Unreachable } from "@/components/place-notes";
 import { GridSkeleton, RestaurantGrid } from "@/components/restaurant-card";
 import { CUISINE_LOOK } from "@/lib/food";
+import { WeatherPicks } from "@/components/weather-picks";
 import { rupees } from "@/lib/utils";
 import { browseRestaurants, getUsuals } from "@/server/commerce";
 import { foodFilters, getCuisines, getPlace, getViewer } from "@/server/viewer";
+import { getWeather, WEATHER_DISHES } from "@/server/weather";
 
 export default async function Home() {
   const [place, viewer, cuisines] = await Promise.all([getPlace(), getViewer(), getCuisines()]);
@@ -33,6 +35,7 @@ export default async function Home() {
           </ul>
         </section>}
         {viewer.state === "in" && <Suspense><Again token={viewer.token} /></Suspense>}
+        {place?.city.served && <Suspense><ForTheWeather /></Suspense>}
         {place?.city.served && (
           <section aria-labelledby="featured">
             <div className="mb-5 flex items-end justify-between gap-4">
@@ -59,6 +62,20 @@ export default async function Home() {
       </div>
     </>
   );
+}
+
+/** Only dishes that a restaurant in this city really has for this user. */
+async function ForTheWeather() {
+  const [place, { profile }] = await Promise.all([getPlace(), getViewer()]);
+  const { name: city } = place!.city;
+  const weather = await getWeather(place!.city);
+  if (!weather) return null;
+  const found = await Promise.all(WEATHER_DISHES[weather.mood].map(async (dish) => {
+    const r = await browseRestaurants({ ...foodFilters(profile), city, q: dish, page_size: 1 }).catch(() => null);
+    return r?.items.length ? dish : null;
+  }));
+  const dishes = found.filter((d) => d !== null).slice(0, 4);
+  return dishes.length > 0 ? <WeatherPicks mood={weather.mood} city={city} temperature={weather.temperature} sky={weather.sky} dishes={dishes} /> : null;
 }
 
 async function Featured() {

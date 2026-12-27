@@ -24,6 +24,8 @@ const Env = z.object({
   GENIE_EVAL_LOGIN: flag.default(false),
   COMMERCE_API_URL: z.url().default("http://127.0.0.1:8000"),
   COMMERCE_API_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  /** Weather for the suggestions. Free without a key for non-commercial use. */
+  WEATHER_URL: z.url().default("https://api.open-meteo.com/v1/forecast"),
   MCP_URL: z.url().default("http://127.0.0.1:3333/mcp"),
 });
 export type Config = z.infer<typeof Env>;

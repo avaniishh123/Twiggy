@@ -52,6 +52,11 @@ erDiagram
   users ||--o{ orders : places
   users ||--o{ order_confirmations : "previews"
   users ||--o{ conversations : "chats"
+  users ||--o{ group_orders : hosts
+  restaurants ||--o{ group_orders : "one per group"
+  group_orders ||--o{ group_picks : holds
+  users ||--o{ group_picks : picks
+  dishes ||--o{ group_picks : in
   restaurants ||--o{ opening_hours : opens
   restaurants ||--o{ dishes : offers
   restaurants |o--o{ carts : "one per cart"
@@ -219,6 +224,7 @@ than that, on purpose, so that a demo does not take an hour.
 | `genie/src/server/agent/prompt.ts`, `cards.ts` | The system prompt; dish and restaurant cards |
 | `genie/src/server/agent/address.ts` | Decides whether the user really typed an address before it is saved |
 | `genie/src/server/agent/friendly.ts` | Turns every error code into words for the user |
+| `genie/src/server/weather.ts` | Weather of a city, kept for 20 minutes, and the dishes that suit it |
 | `genie/src/server/viewer.ts` | Who looks at a page, which city they browse, which food fits them |
 | `genie/src/app/(shop)/`, `genie/`, `welcome/`, `login/` | The pages |
 | `genie/src/app/api/` | The routes the browser uses |
@@ -307,6 +313,18 @@ address is dropped.
 
 Codes are for programs and logs. `friendly.ts` holds the words that the user sees, with a next step: try again,
 browse the restaurants, or start a new conversation. An unknown code gets a general sentence.
+
+## Group orders
+
+`group_orders` holds a random invite code, the host and one restaurant. `group_picks` holds who wants which dish. This is
+a list and not a shared cart, so the cart, the preview, the confirmation and the eight MCP tools did not change.
+
+- A pick is checked against the rules of the friend and of the host. A refusal because of the host does not say why.
+- Closing sends the exact total the host saw. If the list changed in the meantime, nothing happens and the host looks again.
+- Closing puts all dishes in the host's cart in one transaction, through the same checks as any dish. If one fails, the old
+  cart stays and the list stays open. The agreed total becomes the budget of that cart only.
+- Every change locks the group's row, so friends who pick at the same moment wait for each other.
+- Pages ask for changes every four seconds. That is simple, and survives a restart of the server.
 
 ## Conversation state
 

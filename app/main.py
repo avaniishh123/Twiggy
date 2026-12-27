@@ -8,7 +8,7 @@ from app.config import get_settings
 from app.deps import DbSession
 from app.errors import register_error_handlers
 from app.routers import (
-    auth, cart, conversations, evaluation, orders, personal, profile, restaurants,
+    auth, cart, conversations, evaluation, groups, orders, personal, profile, restaurants,
 )
 from app.services.simulator import run_simulator
 
@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
 register_error_handlers(app)
-for module in (auth, evaluation, profile, personal, restaurants, cart, orders, conversations):
+for module in (auth, evaluation, profile, personal, restaurants, cart, orders, conversations, groups):
     app.include_router(module.router, prefix="/api")
 
 
