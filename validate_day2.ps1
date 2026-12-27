@@ -10,6 +10,17 @@ Write-Host ""
 $allPassed = $true
 $baseUrl = "http://127.0.0.1:3333"
 
+# The MCP server answers as an event stream, with the JSON on a "data:" line.
+function Invoke-Mcp([string]$Method, $Params = @{}) {
+    $body = @{ jsonrpc = "2.0"; id = 1; method = $Method; params = $Params } | ConvertTo-Json -Depth 10
+    $response = Invoke-WebRequest -Uri "$baseUrl/mcp" -Method Post -Body $body -ContentType "application/json" `
+        -Headers @{"Authorization" = "Bearer $testToken"; "Accept" = "application/json, text/event-stream"} `
+        -UseBasicParsing -ErrorAction Stop
+    $data = $response.Content -split "`r?`n" | Where-Object { $_ -like "data:*" } | Select-Object -Last 1
+    if (-not $data) { throw "The MCP server sent no result" }
+    $data.Substring(5) | ConvertFrom-Json
+}
+
 # 1. Check MCP server is running
 Write-Host "1. Checking MCP server health..." -ForegroundColor Yellow
 try {
@@ -83,15 +94,7 @@ try {
     }
 
     # Test with valid token
-    $headers = @{
-        "Authorization" = "Bearer $testToken"
-        "Content-Type" = "application/json"
-    }
-    
-    $listTools = Invoke-RestMethod -Uri "$baseUrl/mcp" `
-        -Method Post `
-        -Headers $headers `
-        -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    $listTools = Invoke-Mcp "tools/list"
     
     if ($listTools.result.tools) {
         $toolCount = $listTools.result.tools.Count
@@ -149,14 +152,14 @@ Write-Host ""
 
 # 5. Run automated test suite
 Write-Host "5. Running automated test suite..." -ForegroundColor Yellow
-Write-Host "   (This may take ~20 seconds)" -ForegroundColor Gray
+Write-Host "   (This takes about 30 seconds)" -ForegroundColor Gray
 
 try {
     Push-Location mcp-server
     $testOutput = npm test 2>&1 | Out-String
     Pop-Location
     
-    if ($testOutput -match "(\d+) passed") {
+    if ($LASTEXITCODE -eq 0 -and $testOutput -match "Tests\s+(\d+) passed") {
         $passCount = $Matches[1]
         Write-Host "   [PASS] All tests passed: $passCount tests" -ForegroundColor Green
     } else {
@@ -174,38 +177,19 @@ Write-Host ""
 # 6. Test confirmation flow (critical security requirement)
 Write-Host "6. Testing confirmation flow security..." -ForegroundColor Yellow
 try {
-    # Try to place order without confirmation_id (should fail)
-    $placeOrderBody = @{
-        jsonrpc = "2.0"
-        id = 1
-        method = "tools/call"
-        params = @{
-            name = "place_order"
-            arguments = @{
-                confirmation_id = "invalid-id-12345"
-            }
-        }
-    } | ConvertTo-Json -Depth 10
-
-    try {
-        $placeResult = Invoke-RestMethod -Uri "$baseUrl/mcp" `
-            -Method Post `
-            -Headers $headers `
-            -Body $placeOrderBody `
-            -ErrorAction Stop
-        
-        if ($placeResult.result.isError -or $placeResult.error) {
-            Write-Host "   [PASS] Correctly rejects invalid confirmation_id" -ForegroundColor Green
-        } else {
-            Write-Host "   [FAIL] place_order succeeded with invalid confirmation_id" -ForegroundColor Red
-            $allPassed = $false
-        }
-    } catch {
-        # Error is acceptable here
-        Write-Host "   [PASS] Invalid confirmation_id rejected" -ForegroundColor Green
+    # An invented confirmation id must be refused, and for exactly that reason
+    $placeResult = Invoke-Mcp "tools/call" @{
+        name = "place_order"; arguments = @{ confirmation_id = "invalid-id-12345" }
+    }
+    if ($placeResult.result.isError -and $placeResult.result.content[0].text -match "INVALID_CONFIRMATION_ID") {
+        Write-Host "   [PASS] Correctly rejects invalid confirmation_id" -ForegroundColor Green
+    } else {
+        Write-Host "   [FAIL] Expected INVALID_CONFIRMATION_ID, got: $($placeResult | ConvertTo-Json -Depth 5 -Compress)" -ForegroundColor Red
+        $allPassed = $false
     }
 } catch {
-    Write-Host "   [WARN] Could not fully test confirmation flow" -ForegroundColor Yellow
+    Write-Host "   [FAIL] Could not test the confirmation flow: $_" -ForegroundColor Red
+    $allPassed = $false
 }
 
 Write-Host ""
@@ -264,7 +248,7 @@ if ($allPassed) {
     Write-Host "========================================" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "MCP Server Status:" -ForegroundColor Green
-    Write-Host "  - 44 tests passing" -ForegroundColor White
+    Write-Host "  - $passCount tests passing" -ForegroundColor White
     Write-Host "  - 8 MCP tools exposed" -ForegroundColor White
     Write-Host "  - Authentication working" -ForegroundColor White
     Write-Host "  - Confirmation flow secured" -ForegroundColor White
@@ -283,3 +267,4 @@ if ($allPassed) {
 }
 
 Write-Host ""
+if (-not $allPassed) { exit 1 }

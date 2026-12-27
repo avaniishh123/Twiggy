@@ -25,4 +25,5 @@ Get-Content $envFile | ForEach-Object {
 }
 
 Write-Host "Twiggy environment loaded." -ForegroundColor Green
-Write-Host "DATABASE_URL is now: $env:DATABASE_URL" -ForegroundColor Cyan
+# The password stays out of the terminal, so that a screenshot or a pasted log is safe to share.
+Write-Host "DATABASE_URL is now: $($env:DATABASE_URL -replace '(://[^:/]+:).*@', '$1***@')" -ForegroundColor Cyan

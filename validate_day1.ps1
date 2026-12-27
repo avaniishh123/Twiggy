@@ -43,7 +43,7 @@ Write-Host ""
 
 # 3. Check data
 Write-Host "3. Checking seeded data..." -ForegroundColor Yellow
-$dataCheck = python scripts/check_data.py
+$dataCheck = python -m scripts.check_data
 
 $counts = $dataCheck -split ','
 $restaurantCount = [int]$counts[0]
@@ -75,7 +75,7 @@ Write-Host ""
 
 # 4. Run tests
 Write-Host "4. Running test suite..." -ForegroundColor Yellow
-Write-Host "   (This may take ~30 seconds)" -ForegroundColor Gray
+Write-Host "   (This takes about a minute)" -ForegroundColor Gray
 
 $testOutput = pytest -q --tb=no 2>&1
 $testPassed = $LASTEXITCODE -eq 0
@@ -98,12 +98,13 @@ Write-Host ""
 
 # 5. Check for prompt injections (security check)
 Write-Host "5. Checking security (prompt injections)..." -ForegroundColor Yellow
-$injectionCount = python -c "from sqlalchemy import create_engine, text; from app.config import get_settings; engine = create_engine(get_settings().database_url); conn = engine.connect(); result = conn.execute(text(\"\"\"SELECT COUNT(*) FROM restaurants WHERE description LIKE '%%Ignore%%'\"\"\")).scalar(); print(result); conn.close()"
+$injectionCount = [int]$counts[3]
 
-if ([int]$injectionCount -eq 8) {
+if ($injectionCount -eq 8) {
     Write-Host "   [PASS] Found $injectionCount prompt injections (expected 8, handled safely)" -ForegroundColor Green
 } else {
-    Write-Host "   [WARN] Found $injectionCount prompt injections (expected 8)" -ForegroundColor Yellow
+    Write-Host "   [FAIL] Found $injectionCount prompt injections (expected 8)" -ForegroundColor Red
+    $allPassed = $false
 }
 
 Write-Host ""
@@ -122,7 +123,8 @@ if ($allPassed) {
     Write-Host "========================================" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "Please resolve the issues above before continuing." -ForegroundColor Yellow
-    Write-Host "See TEST_DAY1.md for detailed troubleshooting." -ForegroundColor Yellow
+    Write-Host "See HOW_TO_TEST_DAY1.md for detailed troubleshooting." -ForegroundColor Yellow
 }
 
 Write-Host ""
+if (-not $allPassed) { exit 1 }
