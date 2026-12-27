@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { GenieApp } from "@/components/genie-app";
+import { Suspense } from "react";
+import { WeatherFromBrowser } from "@/components/weather-from-browser";
+import { getCities } from "@/server/commerce";
 import { getViewer } from "@/server/viewer";
+import { getWeather, keptWeather } from "@/server/weather";
 
 export const metadata: Metadata = { title: "Genie" };
 
@@ -19,5 +23,12 @@ export default async function GeniePage() {
       </main>
     );
   }
-  return <GenieApp />;
+  return <><GenieApp /><Suspense><Weather home={viewer.profile?.city ?? null} /></Suspense></>;
+}
+
+/** Has the weather ready for a question about it. */
+async function Weather({ home }: { home: string | null }) {
+  const city = (await getCities().catch(() => [])).find((c) => c.name === home);
+  if (!city || (await keptWeather())?.city === city.name || (await getWeather(city))) return null;
+  return <WeatherFromBrowser city={city} />;
 }

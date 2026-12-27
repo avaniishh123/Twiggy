@@ -5,6 +5,7 @@ import { createConversation, getConversation, getProfile } from "@/server/commer
 import { getConfig } from "@/server/config";
 import { GenieError } from "@/server/errors";
 import { log } from "@/server/log";
+import { keptWeather } from "@/server/weather";
 import { readBody, requireToken, route } from "@/server/session";
 
 export const maxDuration = 300;
@@ -29,6 +30,7 @@ export const POST = route(async (request) => {
     throw error;
   }
 
+  const kept = await keptWeather();
   const encoder = new TextEncoder();
   const stopped = new AbortController();
   let open = true;
@@ -45,7 +47,7 @@ export const POST = route(async (request) => {
       const heartbeat = setInterval(() => send(": still here\n\n"), 15_000);
       try {
         await runTurn({
-          token, userId, conversation, input, signal: stopped.signal,
+          token, userId, conversation, input, kept, signal: stopped.signal,
           emit: (event: ChatEvent) => send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`),
         });
       } catch (error) {

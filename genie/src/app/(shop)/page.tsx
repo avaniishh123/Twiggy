@@ -8,10 +8,11 @@ import { NotHereYet, Unreachable } from "@/components/place-notes";
 import { GridSkeleton, RestaurantGrid } from "@/components/restaurant-card";
 import { CUISINE_LOOK } from "@/lib/food";
 import { WeatherPicks } from "@/components/weather-picks";
+import { WeatherFromBrowser } from "@/components/weather-from-browser";
 import { rupees } from "@/lib/utils";
 import { browseRestaurants, getUsuals } from "@/server/commerce";
 import { foodFilters, getCuisines, getPlace, getViewer } from "@/server/viewer";
-import { getWeather, WEATHER_DISHES } from "@/server/weather";
+import { getWeather, keptWeather, WEATHER_DISHES } from "@/server/weather";
 
 export default async function Home() {
   const [place, viewer, cuisines] = await Promise.all([getPlace(), getViewer(), getCuisines()]);
@@ -68,8 +69,9 @@ export default async function Home() {
 async function ForTheWeather() {
   const [place, { profile }] = await Promise.all([getPlace(), getViewer()]);
   const { name: city } = place!.city;
-  const weather = await getWeather(place!.city);
-  if (!weather) return null;
+  const kept = await keptWeather();
+  const weather = kept?.city === city ? kept.weather : await getWeather(place!.city);
+  if (!weather) return <WeatherFromBrowser key={city} city={place!.city} />;
   const found = await Promise.all(WEATHER_DISHES[weather.mood].map(async (dish) => {
     const r = await browseRestaurants({ ...foodFilters(profile), city, q: dish, page_size: 1 }).catch(() => null);
     return r?.items.length ? dish : null;

@@ -160,7 +160,8 @@ work on Genie itself, `npm run dev` reloads after every change.
   Genie and the MCP tools can explain or order the host's cart, but cannot start a group order.
 - **Weather:** the home page shows dishes that suit the weather in the city, and Genie answers "What suits the weather right now?".
   The weather comes from [Open-Meteo](https://open-meteo.com/) (free for non-commercial use, CC BY 4.0). Only the city's
-  position is sent. If it does not answer, the suggestions are left out.
+  position is sent. If the service refuses the server, as it can on a shared free host, the visitor's browser asks
+  instead. Without an answer the suggestions are left out.
 - **Voice:** the microphone fills the message box, and the user sends it, so a misheard "yes" orders nothing. Genie can
   read answers aloud. Both use the browser's own speech functions, so the microphone button only shows up in browsers
   that have them, such as Chrome and Edge. Chrome sends the sound to Google for that.
@@ -355,7 +356,7 @@ cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
 cd ..\genie
-npm test                           # builds, then 173 tests. Needs mcp-server built
+npm test                           # builds, then 175 tests. Needs mcp-server built
 npm run typecheck
 ```
 
