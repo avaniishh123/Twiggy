@@ -15,8 +15,8 @@ Browser ──▶ Genie :3000 ──POST /mcp, bearer token──▶ MCP server 
                  └──▶ Gemini API
 ```
 
-**Live app:** _not hosted yet. The address goes here, see [Deploy](#deploy)._ The same address serves the web app,
-`/mcp` and `POST /api/eval/token`.
+**Live app:** <https://twiggy-z2vm.onrender.com>. The same address serves the web app, `/mcp` and
+`POST /api/eval/token`. It is on a free plan and sleeps when idle, so the first visit can take a minute or more.
 
 [Test logins](#test-logins) · [Feature status](#feature-status) · [Setup](#install) · [MCP](#the-mcp-endpoint) ·
 [Evaluation](#evaluation) · [Deploy](#deploy) · [AI usage log](#ai-usage-log) · [Architecture](ARCHITECTURE.md)
