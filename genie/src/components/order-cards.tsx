@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { Cart, Order, OrderStatus, Part, Preview } from "@/lib/types";
 import { clock, cn, rupees } from "@/lib/utils";
+import { isOver, useShop } from "./shop";
 import type { Genie } from "./use-genie";
 
 export function Bill({ bill, totalLabel = "Total" }: { bill: Pick<Cart, "subtotal" | "taxes" | "delivery_fee" | "final_total">; totalLabel?: string }) {
@@ -81,30 +82,31 @@ export function ApprovalCard({ approval, genie }: { approval: Extract<Part, { ty
 }
 
 const STEPS: [OrderStatus, string][] = [["PLACED", "Placed"], ["ACCEPTED", "Accepted"], ["PREPARING", "Preparing"], ["OUT_FOR_DELIVERY", "On the way"], ["DELIVERED", "Delivered"]];
-const isOver = (s: OrderStatus) => s === "DELIVERED" || s === "CANCELLED";
 
-/** Asks the server for the real status every 10 seconds, only while the order moves and the page is visible. */
+/** The server pushes every change of status, so an open card moves by itself. */
 export function OrderCard({ order: initial }: { order: Order }) {
-  const [order, setOrder] = useState(initial);
+  const { orders, followOrder, updateOrder } = useShop();
+  const [saved, setSaved] = useState(initial);
+  const order = orders[initial.order_id] ?? saved;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const over = isOver(order.status);
   useEffect(() => {
     if (over) return;
-    const refresh = () => {
-      if (document.visibilityState === "visible") void api<Order>(`/api/orders/${initial.order_id}`).then(setOrder, () => undefined);
-    };
-    refresh();
-    const timer = setInterval(refresh, 10_000);
-    return () => clearInterval(timer);
-  }, [initial.order_id, over]);
+    let here = true;
+    // A card from an old conversation shows how the order was then.
+    void api<Order>(`/api/orders/${initial.order_id}`).then((now) => { if (here) { setSaved(now); followOrder(now); } }, () => undefined);
+    return () => { here = false; };
+  }, [initial.order_id, over, followOrder]);
 
   const cancel = async () => {
     if (!confirm("Cancel this order?")) return;
     setBusy(true);
     setError("");
     try {
-      setOrder(await api<Order>(`/api/orders/${order.order_id}/cancel`, "POST"));
+      const cancelled = await api<Order>(`/api/orders/${order.order_id}/cancel`, "POST");
+      setSaved(cancelled);
+      updateOrder(cancelled);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The order could not be cancelled.");
     }
@@ -126,7 +128,7 @@ export function OrderCard({ order: initial }: { order: Order }) {
         <ol className="mt-4 space-y-2" aria-label="Order progress">
           {STEPS.map(([status, label], i) => (
             <li key={status} aria-current={i === at ? "step" : undefined} className={cn("flex items-center gap-3 text-sm", i > at && "text-subtle", i === at && "font-semibold")}>
-              <span aria-hidden className={cn("grid size-5 place-items-center rounded-full border-2 [&_svg]:size-3", i <= at ? "border-primary bg-primary text-on-primary" : "border-line")}>{i <= at && <Check />}</span>
+              <span aria-hidden className={cn("grid size-5 place-items-center rounded-full border-2 transition-colors duration-500 [&_svg]:size-3", i <= at ? "border-primary bg-primary text-on-primary" : "border-line")}>{i <= at && <Check />}</span>
               <span className="flex-1">{label}</span>
               {times.has(status) && <span className="tabular font-normal text-subtle">{clock(times.get(status)!)}</span>}
             </li>

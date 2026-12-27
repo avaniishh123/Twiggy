@@ -3,12 +3,12 @@ import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chips, Field, FormError, Input, Select } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import { ALLERGENS, CITIES, DIETS } from "@/lib/types";
+import { ALLERGENS, DIETS, SERVED_CITIES } from "@/lib/types";
 import { cn, DIET_NAMES, words } from "@/lib/utils";
 
 type Mode = "login" | "signup" | "eval";
 
-export function LoginForm({ evalLogin }: { evalLogin: boolean }) {
+export function LoginForm({ evalLogin, next }: { evalLogin: boolean; next: string }) {
   const [mode, setMode] = useState<Mode>("login");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,9 +23,9 @@ export function LoginForm({ evalLogin }: { evalLogin: boolean }) {
       if (mode !== "eval") await api(`/api/auth/${mode}`, "POST", f);
       else if (f.token?.trim()) await api("/api/auth/eval", "POST", { token: f.token.trim() });
       else await api("/api/auth/eval", "POST", { diet: f.diet, city: f.city, allergens, ...(f.budget && { budget: Number(f.budget) }) });
-      location.assign("/");
+      location.assign(mode === "signup" ? `/welcome?next=${encodeURIComponent(next)}` : next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
+      setError(e instanceof Error ? e.message : "That didn't work. Please try again.");
       setBusy(false);
     }
   }
@@ -56,9 +56,9 @@ export function LoginForm({ evalLogin }: { evalLogin: boolean }) {
             <p className="text-sm text-subtle">For testing only. Makes a new user with this profile, or signs in with a token from <code>POST /api/eval/token</code>.</p>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Diet"><Select name="diet">{DIETS.map((d) => <option key={d} value={d}>{DIET_NAMES[d]}</option>)}</Select></Field>
-              <Field label="City"><Select name="city">{CITIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
+              <Field label="City"><Select name="city">{SERVED_CITIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
             </div>
-            <Chips legend="Allergies" options={ALLERGENS} selected={allergens} name={words}
+            <Chips legend="Allergies (optional)" options={ALLERGENS} selected={allergens} name={words}
               onToggle={(a) => setAllergens((s) => (s.includes(a) ? s.filter((x) => x !== a) : [...s, a]))} />
             <Field label="Budget (₹)" hint="Optional"><Input name="budget" type="number" min={1} max={100000} /></Field>
             <Field label="Or paste a token"><Input name="token" autoComplete="off" spellCheck={false} /></Field>

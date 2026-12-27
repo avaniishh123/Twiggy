@@ -21,6 +21,12 @@
   --marigold-soft: #fdf0d3;
   --chili: #b42a1c;
   --chili-soft: #fce9e5;
+  /* The hero is a banana leaf in both themes. */
+  --hero: #0b3d2b;
+  --hero-soft: #14553c;
+  --hero-text: #f4f8ee;
+  --hero-subtle: #b9d3c3;
+  --hero-accent: #ffc247;
   color-scheme: light;
 }
 .dark {
@@ -38,6 +44,8 @@
   --marigold-soft: #3a2d12;
   --chili: #ff9a8a;
   --chili-soft: #40201b;
+  --hero: #0a2a1e;
+  --hero-soft: #113f2d;
   color-scheme: dark;
 }
 @theme inline {
@@ -55,6 +63,11 @@
   --color-marigold-soft: var(--marigold-soft);
   --color-chili: var(--chili);
   --color-chili-soft: var(--chili-soft);
+  --color-hero: var(--hero);
+  --color-hero-soft: var(--hero-soft);
+  --color-hero-text: var(--hero-text);
+  --color-hero-subtle: var(--hero-subtle);
+  --color-hero-accent: var(--hero-accent);
   --font-sans: "Figtree Variable", system-ui, sans-serif;
   --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
 }
@@ -66,6 +79,34 @@
   :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 }
 .tabular { font-variant-numeric: tabular-nums; }
+
+/* ---------- motion ---------- */
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes bob { 50% { translate: 0 -14px; } }
+@keyframes steam { 0% { opacity: 0; transform: translateY(8px) scaleY(.7); } 40% { opacity: .5; } 100% { opacity: 0; transform: translateY(-26px) scaleY(1.2); } }
+@keyframes sink { to { transform: translateY(var(--sink)); } }
+.page-in { animation: page-in .32s cubic-bezier(.2, .7, .2, 1); }
+
+/* The hero is a table in 3D. The pointer tilts it, and each dish floats at its own height. */
+.stage { perspective: 1100px; }
+.table-top { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(calc(var(--ty, 0) * -9deg)) rotateY(calc(var(--tx, 0) * 12deg)); transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
+.dish { position: absolute; transform-style: preserve-3d; transform: translate3d(-50%, -50%, var(--z)); }
+.dish img { display: block; width: 100%; height: auto; animation: bob var(--t, 7s) ease-in-out var(--d, 0s) infinite; }
+/* Scrolling moves near things faster than far things. Browsers without scroll timelines keep them still. */
+@supports (animation-timeline: scroll()) {
+  .parallax { animation: sink linear both; animation-timeline: scroll(root); animation-range: 0 700px; }
+}
+/* A card leans towards the pointer. */
+.tilt { transition: transform .3s cubic-bezier(.2, .7, .2, 1), box-shadow .3s, border-color .2s; }
+@media (hover: hover) {
+  .tilt:hover { transform: perspective(800px) rotateX(calc(var(--ty, 0) * -7deg)) rotateY(calc(var(--tx, 0) * 9deg)) translateY(-3px); box-shadow: 0 18px 36px -20px rgb(8 40 26 / .55); }
+  .tilt:hover .cover-1 { transform: translate(-6px, -4px) rotate(8deg) scale(1.05); }
+  .tilt:hover .cover-2 { transform: translate(6px, 3px) rotate(-8deg); }
+}
+.cover-1, .cover-2 { transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
+
 @media (prefers-reduced-motion: reduce) {
+  .parallax, .dish img { animation: none !important; }
+  .table-top, .tilt:hover, .tilt:hover .cover-1, .tilt:hover .cover-2 { transform: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.cities import find_city
+from app.cities import locate_city
 from app.errors import ApiError, not_found
 from app.models import Cart, CartItem, Dish, Restaurant, User
 from app.services.guardrails import Restrictions, check_budget
@@ -44,10 +44,10 @@ def budget_of(cart: Cart | None, limits: Restrictions) -> Decimal | None:
 
 def warnings_for(user: User, restaurant: Restaurant | None) -> list[str]:
     """Allowed, but the user should hear about it before they say yes."""
-    home = find_city(user.city) if user.city else None
-    if restaurant is None or home in (None, restaurant.city):
+    home = locate_city(user.city) if user.city else None
+    if restaurant is None or home is None or home.name == restaurant.city:
         return []
-    return [f"This restaurant is in {restaurant.city}, but the delivery address is in {home}. "
+    return [f"This restaurant is in {restaurant.city}, but the delivery address is in {home.name}. "
             "Delivery would take very long."]
 
 

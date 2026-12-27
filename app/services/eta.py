@@ -3,7 +3,7 @@
 from sqlalchemy import ColumnElement, Integer, cast, func, select
 from sqlalchemy.orm import Session
 
-from app.cities import CITY_CENTRES, find_city
+from app.cities import locate_city
 from app.config import get_settings
 from app.models import Restaurant, User
 
@@ -12,8 +12,8 @@ def delivery_point(user: User) -> tuple[float, float, str] | None:
     """Latitude, longitude and where they came from. None when we know neither point nor city."""
     if user.lat is not None and user.lng is not None:
         return user.lat, user.lng, "saved_address"
-    city = find_city(user.city) if user.city else None
-    return (*CITY_CENTRES[city], "city_centre") if city else None
+    city = locate_city(user.city) if user.city else None
+    return (city.lat, city.lng, "city_centre") if city else None
 
 
 def distance_km(lat: float, lng: float) -> ColumnElement[float]:

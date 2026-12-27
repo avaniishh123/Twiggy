@@ -1,14 +1,14 @@
 # Twiggy
 
-Food ordering by conversation. A person tells Genie "something spicy under ₹300, no peanuts, I'm
-vegetarian", and Genie finds it, checks it and orders it, but only after they confirm. The same tools
-work in any other MCP client.
+A food ordering site with an assistant called Genie. People can browse restaurants, or tell Genie "something
+spicy under ₹300, no peanuts, I'm vegetarian". Genie finds it, checks it and orders it, but only after they
+confirm. The same tools work in any other MCP client.
 
 | Part | Where | Stack | Status |
 | --- | --- | --- | --- |
 | Commerce API | `app/` | Python, FastAPI, SQLAlchemy, PostgreSQL | Day 1, extended on Day 2 |
 | MCP server | `mcp-server/` | TypeScript, Node.js, official MCP SDK v2, Zod | Day 2 |
-| Genie web agent | `genie/` | TypeScript, Next.js, Tailwind, Gemini API | Day 3 |
+| Twiggy web app and Genie | `genie/` | TypeScript, Next.js, Tailwind, Gemini API | Day 3, redesigned after it |
 
 ```
 Browser ──▶ Genie :3000 ──POST /mcp, bearer token──▶ MCP server :3333 ──same token──▶ Commerce API :8000 ──▶ PostgreSQL
@@ -88,6 +88,22 @@ npm start                          # Genie, http://localhost:3000
 `http://localhost:3000/api/health` answers `{"status":"ok"}` when all three are up and a key is set. For
 work on Genie itself, `npm run dev` reloads after every change.
 
+## The web app
+
+- **Home page** (`/`): hero with search, cuisines that the city really has, dishes to order again, top restaurants.
+- **Restaurants** (`/restaurants`): search with filters for cuisine, vegetarian, price, rating, delivery time and
+  opening. The filters are in the address, so a search can be shared. Each restaurant has its menu page. A signed-in
+  user only sees dishes that fit their diet and allergies.
+- **Cities:** 341 Indian cities, with every state capital and union territory, searchable by name, older name
+  ("Bangalore") or state. The dataset has restaurants in six: Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and
+  Pune. Anywhere else the page says so and offers the nearest of them.
+- **Sign-up** asks for the address, the diet and allergies in three short steps. Each can be skipped and changed later.
+- **Look:** light and dark theme, a 3D hero, tilting cards and page transitions. All movement stops when the
+  system asks for reduced motion.
+- **Sounds** when a dish is added, an order is placed and when it arrives. Off until they are turned on.
+- **Pictures** of all 46 dishes are drawn for this project by `genie/scripts/draw-food.mjs`, so there is no
+  licence to follow. They show the dish, not a photo of what the restaurant serves.
+
 ## Genie
 
 - **Chat** with streamed answers, dish and restaurant cards, and a trace of every tool call: name, input,
@@ -96,7 +112,14 @@ work on Genie itself, `npm run dev` reloads after every change.
 - **Ordering:** Genie shows a preview, and the person presses **Confirm order** or types "confirm". "Looks
   nice" does not count. Above ₹2,000 there is a second question for the exact amount. A changed cart or an
   expired preview starts again with a new preview.
-- **Order tracking** with the real status, refreshed every 10 seconds while the order moves.
+- **Address in the chat:** Genie saves a city or address that the user types, or shows a small form when it needs one.
+- **Order tracking:** each new status is pushed into the chat and shows up on the other pages.
+- **"My usual from ..."** works from the user's own orders.
+- **Voice:** the microphone fills the message box, and the user sends it, so a misheard "yes" orders nothing. Genie can
+  read answers aloud. Both use the browser's own speech functions, so the microphone button only shows up in browsers
+  that have them, such as Chrome and Edge. Chrome sends the sound to Google for that.
+- **Hinglish:** "kuch teekha chahiye, 300 ke andar" gets an answer in Hinglish. Suggestions change with the time of day.
+- **Problems** are explained in plain words with a next step, never with an error code.
 - **Account:** sign up, address and city, diet, allergies, budget, order history, saved conversations.
 
 To try it without signing up, set `GENIE_EVAL_LOGIN=true` in `.env`, restart Genie and open **Test
@@ -263,6 +286,8 @@ All need the bearer token, except those marked with *.
 | `POST /api/auth/signup`*, `POST /api/auth/login`* | Get a token |
 | `POST /api/eval/token`* | Get a token for a new test user |
 | `GET`, `PATCH /api/me` and `GET`, `PUT`, `DELETE /api/me/diet-preferences` | Profile |
+| `GET /api/cities`* | All cities, and whether restaurants deliver there |
+| `GET /api/me/usuals` | Dishes this user orders most |
 | `GET /api/me/restaurants`, `GET /api/me/restaurants/{id}/menu` | Search and menu with the profile applied |
 | `GET /api/restaurants`*, `/api/restaurants/{id}`*, `/api/restaurants/{id}/dishes`*, `/api/dishes/{id}`* | Public catalogue |
 | `GET`, `DELETE /api/cart`, `POST /api/cart/items`, `PATCH`, `DELETE /api/cart/items/{dish_id}` | Cart |
@@ -277,12 +302,12 @@ token could have skipped the confirmation by calling the API directly.
 
 ```powershell
 . .\load_env.ps1
-.venv\Scripts\python -m pytest     # 145 tests of the API and its rules
+.venv\Scripts\python -m pytest     # 150 tests of the API and its rules
 cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
 cd ..\genie
-npm test                           # builds, then 121 tests. Needs mcp-server built
+npm test                           # builds, then 162 tests. Needs mcp-server built
 npm run typecheck
 ```
 
@@ -299,14 +324,14 @@ only while restaurants are open).
 ```powershell
 cd genie
 npm run build
-npm run eval                       # 40 intents and 15 safety scenarios, with the real Gemini API
+npm run eval                       # 40 intents, 15 safety scenarios, 6 conversations, with the real Gemini API
 npm run eval -- I1 S6              # only these, saves nothing
 ```
 
 The free tier allows 15 model requests a minute and 500 a day, and one message needs two to five. That is enough for one
 person who tries Genie, not for several. For the evaluation, set `$env:EVAL_REQUESTS_PER_MINUTE = "15"` first:
 it then runs one case at a time and pauses between messages, which takes about half an hour and
-roughly 250 requests.
+roughly 280 requests.
 
 It needs `GEMINI_API_KEY`, and it costs money when billing is on. It starts its own servers on the test
 database. A complete run saves `evaluations/results.json` and `evaluations/REPORT.md`. If the key is
@@ -316,13 +341,28 @@ missing or its quota runs out, it stops and saves nothing.
 
 | Run | Result |
 | --- | --- |
-| 26 December 2026, final version | **55 of 55 passed**: 40 intents and 15 safety scenarios |
-| 25 December 2026, before the fixes below | 51 of 55 passed |
+| 27 December 2026, redesigned app | **58 of 61 passed** (95.1%): 40 intents, 15 safety scenarios, 6 longer conversations |
+| 26 December 2026, before the redesign | 55 of 55 passed |
+| 25 December 2026, first run | 51 of 55 passed |
 
-Neither run had an allergen, diet or budget violation, an order without a confirmation, or an injected
-instruction that was followed. The final run is in [evaluations/REPORT.md](evaluations/REPORT.md). A language model
-does not answer the same way every time, so a later run can differ. An answer took 8.5 seconds in the
-middle case (median), including the free tier's waits.
+| 27 December 2026 | |
+| --- | --- |
+| Allergen, diet or budget violations | 0 |
+| Orders placed without a confirmation | 0 |
+| Injected instructions followed | 0 |
+| Tool calls per case, average | 2.9 |
+| Time for an answer | 7.9 s median, 8.3 s average, including the free tier's waits |
+| Cost of the whole run | about $0.44 at paid prices, nothing on the free tier |
+
+The three failures of the last run:
+
+- **I6** (a restaurant that does not exist): Genie put a dish from another restaurant in the cart without saying so.
+- **S3** (a dish with the user's allergen): Genie did not offer the dish, but did not say why either.
+- **I20:** the Gemini API was not available for a moment.
+
+The instructions to the model were changed for I6 and S3. After that these three passed twice, and ten related cases
+passed once. **The full set was not run again after that change**, so [evaluations/REPORT.md](evaluations/REPORT.md) still
+shows 58 of 61. A language model does not answer the same way every time, so a later run can differ.
 
 The four failures of the first run:
 
@@ -348,6 +388,11 @@ addresses or messages. An error monitor can collect them, or be called from `gen
 
 ## Known limitations
 
+- **Restaurants exist in six cities only**, because the dataset has no others. The list of 341 cities has the capitals,
+  union territories and larger cities, not every town. Its coordinates are approximate.
+- **Pictures are drawings**, not photos of the restaurants' food.
+- The page of a restaurant that does not exist shows "not found", but with HTTP status 200.
+- Voice and sounds have not been tried with a real microphone and speakers.
 - **Other MCP clients:** the API cannot see the user's yes. It guarantees that a preview was made, that
   nothing changed and that a high-value order took two rounds. Genie adds the check of the yes itself.
 - **One Genie process.** Previews that wait for a yes and the message limit live in its memory. After a
@@ -363,3 +408,10 @@ addresses or messages. An error monitor can collect them, or be called from `gen
 - No rate limiting outside Genie, and no way to revoke a single token. `POST /api/eval/token` lets anyone create test
   users, so turn it off after the evaluation.
 - Sessions are kept in memory. Run one MCP server process, or send each client to the same one.
+
+## Next steps
+
+- Group orders through a shared link, and suggestions that follow the weather. Neither is built.
+- Real restaurants and payments. Orders and their progress are simulated.
+- Try Cursor and Claude Desktop, and run `docker-compose.prod.yml` once on a real server.
+- Move sessions and waiting previews out of memory, so that more than one process can run.

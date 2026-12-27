@@ -1,21 +1,23 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useShop } from "./shop";
+import { readsAloud, speak } from "./use-voice";
 import { api, chat } from "@/lib/api";
-import type { Cart, ChatInput, ChatMessage, ConversationSummary, Part, PendingView } from "@/lib/types";
+import { play } from "@/lib/sound";
+import type { ChatInput, ChatMessage, ConversationSummary, Part, PendingView } from "@/lib/types";
 
 const uid = () => crypto.randomUUID();
-const problem = (e: unknown) => toast.error(e instanceof Error ? e.message : "Something went wrong.");
+const problem = (e: unknown) => toast.error(e instanceof Error ? e.message : "That didn't work. Please try again.");
 
 /** Browser state. The cart, the pending order and the messages always come from the server. */
 export function useGenie() {
+  const { cart, setCart, setProfile, refreshCart, followOrder, cartBusy } = useShop();
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [conversationId, setConversationId] = useState<string>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<PendingView | null>(null);
-  const [cart, setCart] = useState<Cart | null>(null);
   const [streaming, setStreaming] = useState(false);
-  const [cartBusy, setCartBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController>(null);
 
@@ -23,11 +25,7 @@ export function useGenie() {
     () => api<{ items: ConversationSummary[] }>("/api/conversations").then((r) => setConversations(r.items), () => setConversations((c) => c ?? [])),
     [],
   );
-  const refreshCart = useCallback(() => api<Cart>("/api/cart").then(setCart, problem), []);
-  useEffect(() => {
-    void refreshConversations();
-    void refreshCart();
-  }, [refreshConversations, refreshCart]);
+  useEffect(() => void refreshConversations(), [refreshConversations]);
 
   const changeReply = (change: (parts: Part[]) => Part[]) =>
     setMessages((all) => all.map((m, i) => (i === all.length - 1 ? { ...m, parts: change(m.parts) } : m)));
@@ -46,6 +44,7 @@ export function useGenie() {
     setMessages((all) => [...all, ...temporary]);
     let started = false;
     let finished = false;
+    let said = "";
     try {
       for await (const event of chat({ conversation_id: conversationId, input }, controller.signal)) {
         switch (event.type) {
@@ -55,6 +54,7 @@ export function useGenie() {
             setMessages((all) => [...all.slice(0, -2), event.user, { ...all.at(-1)!, id: event.assistant_id }]);
             break;
           case "text":
+            said += event.delta;
             changeReply((parts) => {
               const i = parts.findIndex((p) => p.id === event.id);
               const old = parts[i];
@@ -63,9 +63,15 @@ export function useGenie() {
             });
             break;
           case "discard":
+            said = "";
             changeReply((parts) => parts.filter((p) => p.id !== event.id));
             break;
           case "part":
+            if (event.part.type === "text") said += ` ${event.part.text}`;
+            if (event.part.type === "order") {
+              followOrder(event.part.order);
+              if (event.part.order.status === "PLACED") play("placed");
+            }
             changeReply((parts) => {
               const i = parts.findIndex((p) => p.id === event.part.id);
               return i === -1 ? [...parts, event.part] : parts.with(i, event.part);
@@ -73,6 +79,9 @@ export function useGenie() {
             break;
           case "cart":
             setCart(event.cart);
+            break;
+          case "profile":
+            setProfile(event.profile);
             break;
           case "pending":
             setPending(event.pending);
@@ -83,9 +92,10 @@ export function useGenie() {
             break;
           case "done":
             finished = true;
+            if (readsAloud()) speak(said);
         }
       }
-      if (!finished) throw new Error("The connection was lost. Reload the page to see how far Genie got.");
+      if (!finished) throw new Error("The connection dropped. Reload the page to see how far Genie got.");
     } catch (error) {
       if (!started) setMessages((all) => all.slice(0, -2));
       if (!controller.signal.aborted) problem(error);
@@ -96,20 +106,14 @@ export function useGenie() {
       void refreshConversations();
       if (!finished) void refreshCart();
     }
-  }, [conversationId, refreshCart, refreshConversations]);
+  }, [conversationId, refreshCart, refreshConversations, setCart, setProfile, followOrder]);
 
-  const changeCart = useCallback(async (dish_id: string, quantity: number, mode: "add" | "set") => {
-    setCartBusy(true);
-    try {
-      setCart(await api<Cart>("/api/cart", "POST", { dish_id, quantity, mode }));
-      setPending(null);
-      if (mode === "add") toast.success("Added to your cart");
-    } catch (e) {
-      problem(e);
-    } finally {
-      setCartBusy(false);
-    }
-  }, []);
+  // A preview shows the old cart. The server has already dropped it when the cart was changed by hand.
+  const shown = useRef(cart);
+  useEffect(() => {
+    if (shown.current !== cart && !abort.current) setPending(null);
+    shown.current = cart;
+  }, [cart]);
 
   const openConversation = useCallback(async (id: string | undefined) => {
     if (abort.current) return void toast("Genie is still answering. Stop it first, or wait a moment.");
@@ -142,7 +146,7 @@ export function useGenie() {
 
   return {
     conversations, conversationId, messages, pending, cart, streaming, cartBusy, loading,
-    send, stop: () => abort.current?.abort(), changeCart, openConversation, deleteConversation, refreshCart,
+    send, stop: () => abort.current?.abort(), openConversation, deleteConversation,
   };
 }
 export type Genie = ReturnType<typeof useGenie>;

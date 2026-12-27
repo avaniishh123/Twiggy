@@ -41,13 +41,15 @@ describe("signing in", () => {
   it("refuses every private route without a valid token", async () => {
     for (const token of [null, "a.b.c"]) {
       const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
-      for (const path of ["/api/me", "/api/cart", "/api/orders", "/api/conversations"]) {
+      for (const path of ["/api/me", "/api/cart", "/api/orders", "/api/orders/live", "/api/conversations"]) {
         expect((await fetch(urls.genieUrl + path, { headers })).status, path).toBe(401);
       }
       expect((await post("/api/chat", { input: { kind: "message", text: "hi" } }, headers)).status).toBe(401);
     }
-    const home = await fetch(`${urls.genieUrl}/`, { redirect: "manual" });
-    expect(home.headers.get("location")).toBe("/login");
+    for (const path of ["/genie", "/welcome"]) {
+      const page = await fetch(urls.genieUrl + path, { redirect: "manual" });
+      expect(page.headers.get("location")).toBe(`/login?next=${path}`);
+    }
   });
 
   it("refuses changes sent by another web site", async () => {

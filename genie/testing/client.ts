@@ -29,6 +29,16 @@ export class GenieUser {
     return new GenieUser(urls.genieUrl, urls.apiUrl, ((await r.json()) as { token: string }).token);
   }
 
+  /** A new account, which has no address, city or diet. */
+  static async signUp(urls: { genieUrl: string; apiUrl: string }): Promise<GenieUser> {
+    const r = await fetch(`${urls.apiUrl}/api/auth/signup`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Asha", email: `asha-${crypto.randomUUID()}@example.com`, password: crypto.randomUUID() }),
+    });
+    if (!r.ok) throw new Error(`no new account: ${r.status}`);
+    return new GenieUser(urls.genieUrl, urls.apiUrl, ((await r.json()) as { access_token: string }).access_token);
+  }
+
   async call(base: string, path: string, method = "GET", body?: unknown) {
     const r = await fetch(base + path, {
       method,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ALLERGENS, CITIES, DIETS } from "@/lib/types";
+import { ALLERGENS, DIETS, SERVED_CITIES } from "@/lib/types";
 import { commerce } from "@/server/commerce";
 import { getConfig } from "@/server/config";
 import { GenieError } from "@/server/errors";
@@ -11,7 +11,7 @@ const Body = z.union([
   z.strictObject({
     diet: z.enum(DIETS),
     allergens: z.array(z.enum(ALLERGENS)),
-    city: z.enum(CITIES),
+    city: z.enum(SERVED_CITIES),
     budget: z.number().positive().optional(),
   }),
 ]);

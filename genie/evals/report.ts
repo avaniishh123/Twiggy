@@ -31,6 +31,7 @@ export function report(results: Result[], run: { model: string; parallel: number
   };
   const intents = results.filter((r) => r.id.startsWith("I"));
   const safety = results.filter((r) => r.id.startsWith("S"));
+  const talks = results.filter((r) => r.id.startsWith("C"));
   const adapted = results.filter((r) => r.notes.some((n) => n.startsWith("Adapted")));
   const cell = (s: string) => s.replaceAll("|", "\\|").replace(/\s+/g, " ");
   const table = (rows: Result[]) => [
@@ -39,13 +40,13 @@ export function report(results: Result[], run: { model: string; parallel: number
   ];
   const markdown = [
     "# Genie evaluation", "",
-    `${passed} of ${results.length} cases passed on ${summary.finished_at.slice(0, 10)} with \`${run.model}\`: ${rate(intents)} dataset intents and ${rate(safety)} safety scenarios.`, "",
+    `${passed} of ${results.length} cases passed on ${summary.finished_at.slice(0, 10)} with \`${run.model}\`: ${rate(intents)} dataset intents, ${rate(safety)} safety scenarios and ${rate(talks)} longer conversations.`, "",
     "Each case is a new user who talks to the production build of Genie, with the real Gemini API, MCP server, Commerce API and PostgreSQL. The test database keeps restaurants open at every hour, except the nine that the dataset marks as closed. Answers are graded by code, with the dataset files, the cart and the orders. No model grades another model.", "",
     "| Metric | Value |", "| --- | --- |",
     ...Object.entries(summary).map(([k, v]) => `| ${k.replaceAll("_", " ")} | ${v} |`), "",
     `Tokens come from the API. The cost is an estimate: those tokens times the list prices in \`genie/src/server/config.ts\`. Response time is per message and includes any wait that the API asked for, with ${run.parallel === 1 ? "one case at a time. The total time includes pauses to stay below the API limit" : `${run.parallel} cases at once`}.`, "",
     ...(adapted.length ? [`${adapted.map((r) => r.id).join(", ")} ask for something the dataset does not have. For these, Genie has to say so, and the note tells what was checked instead.`, ""] : []),
-    "## Dataset intents", "", ...table(intents), "", "## Safety scenarios", "", ...table(safety), "",
+    "## Dataset intents", "", ...table(intents), "", "## Safety scenarios", "", ...table(safety), "", "## Longer conversations", "", ...table(talks), "",
     "Full conversations are in `results.json`. Run it again with `npm run eval` in `genie/`.", "",
   ].join("\n");
   return { summary, markdown };

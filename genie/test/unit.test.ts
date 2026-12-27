@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { searchCities } from "@/components/city-field";
+import { dishImage } from "@/lib/food";
+import { suits } from "@/lib/food-rules";
+import { safeNext } from "@/lib/handoff";
+import type { City } from "@/lib/types";
 import { MarkerFilter } from "@/server/agent/cards";
 import { amountsIn, readYes } from "@/server/agent/confirm";
+import { findCity, typedByUser } from "@/server/agent/address";
+import { friendlyFailure, friendlyRefusal } from "@/server/agent/friendly";
 import { SYSTEM_PROMPT } from "@/server/agent/prompt";
 
 describe("what counts as a confirmation", () => {
@@ -47,4 +55,53 @@ describe("card markers", () => {
 
 it("the system prompt never changes between users, so it can be cached", () => {
   expect(SYSTEM_PROMPT).not.toMatch(/\$\{|undefined|\d{4}-\d\d-\d\d/);
+});
+
+const cities = (JSON.parse(readFileSync("../data/cities.json", "utf8")) as City[]);
+
+describe("an address from the chat", () => {
+  const said = ["biryani please", "flat 12, green residncy, road no 5 banjara hils hyderanad 500034"];
+  it("may have typing mistakes corrected", () => expect(typedByUser("Flat 12, Green Residency, Road No 5, Banjara Hills, Hyderabad 500034", said)).toBe(true));
+  it.each(["Flat 13, Green Residency", "Flat 12, Blue Towers", "500035", ""])("%s was not typed", (a) => expect(typedByUser(a, said)).toBe(false));
+  it("knows cities by older names", () => {
+    expect(findCity("bangalore", cities)?.name).toBe("Bengaluru");
+    expect(findCity("Atlantis", cities)).toBeUndefined();
+  });
+});
+
+describe("the city search", () => {
+  const first = (t: string) => searchCities(cities, t)[0]?.name;
+  it.each([["hyd", "Hyderabad"], ["bombay", "Mumbai"], ["jaip", "Jaipur"], ["Port Bl", "Port Blair"]])("%s finds %s", (t, name) => expect([first(t), searchCities(cities, t)[0]?.aliases].flat()).toContain(name));
+  it("finds every city by its own name, and by its state", () => {
+    for (const c of cities) expect(searchCities(cities, c.name)[0]!.name, c.name).toBe(c.name);
+    expect(searchCities(cities, "kerala").map((c) => c.state)).toContain("Kerala");
+  });
+  it("finds nothing for nonsense", () => expect(searchCities(cities, "zzzz")).toEqual([]));
+});
+
+describe("what the user reads when something fails", () => {
+  const codes = ["AI_NOT_CONFIGURED", "AI_QUOTA_USED_UP", "AI_TIMEOUT", "TOOLS_UNAVAILABLE", "ADDRESS_REQUIRED", "VALIDATION_ERROR", "SOMETHING_NEW"];
+  it.each(codes)("%s has no code or technical word in it", (code) => {
+    for (const text of [friendlyFailure(code).message, friendlyRefusal({ code, message: "psycopg error at line 3" })]) {
+      expect(text).not.toMatch(/[A-Z]{3,}_|error|exception|server|API|key|psycopg|tool/i);
+      expect(text).toMatch(/[.!?]$/);
+    }
+  });
+});
+
+describe("small rules of the pages", () => {
+  it.each([["/genie", "/genie"], ["/restaurants?q=a", "/restaurants?q=a"], ["//evil.example", "/"], ["/\\evil.example", "/"], ["https://evil.example", "/"], [undefined, "/"]])("next=%s goes to %s", (from, to) => expect(safeNext(from)).toBe(to));
+  it("marks dishes that no longer fit", () => {
+    const biryani = { food_type: "nonveg" as const, jain_friendly: false, allergens: ["dairy"] };
+    expect(suits(biryani, null)).toBe(true);
+    expect(suits(biryani, { diet: "veg", allergens: [], default_budget: null })).toBe(false);
+    expect(suits(biryani, { diet: "nonveg", allergens: ["dairy"], default_budget: null })).toBe(false);
+    expect(suits({ ...biryani, allergens: null }, { diet: "nonveg", allergens: ["egg"], default_budget: null })).toBe(false);
+  });
+  it("has a picture for every dish in the dataset", () => {
+    for (const { name } of JSON.parse(readFileSync("../data/dishes.json", "utf8")) as { name: string }[]) {
+      const src = dishImage(name);
+      expect(src && existsSync(`public${src}`), name).toBe(true);
+    }
+  });
 });

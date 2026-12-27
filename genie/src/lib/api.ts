@@ -10,7 +10,7 @@ async function check(response: Response): Promise<Response> {
   if (response.ok) return response;
   const body = (await response.json().catch(() => null)) as { error?: { code: string; message: string } } | null;
   if (response.status === 401 && !location.pathname.startsWith("/login")) location.assign("/login");
-  throw new ApiError(body?.error?.code ?? "UNKNOWN", body?.error?.message ?? "Something went wrong. Please try again.", response.status);
+  throw new ApiError(body?.error?.code ?? "UNKNOWN", body?.error?.message ?? "That didn't work. Please try again.", response.status);
 }
 
 const send = (path: string, method: string, body?: unknown, signal?: AbortSignal) =>

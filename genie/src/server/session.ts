@@ -48,7 +48,7 @@ export function route<C>(handler: (request: Request, context: C) => Promise<Resp
       }
       if (error instanceof GenieError) return failure(error);
       log("error", "route_crashed", { path: new URL(request.url).pathname, kind: error instanceof Error ? error.name : "unknown" });
-      return failure(new GenieError("INTERNAL_ERROR", "Something went wrong on our side.", 500));
+      return failure(new GenieError("INTERNAL_ERROR", "That didn't work on our side. Please try again in a moment.", 500));
     }
   };
 }

@@ -29,3 +29,15 @@ export function FoodMark({ type }: { type: keyof typeof FOOD }) {
     </svg>
   );
 }
+
+/** A sprig with two leaves, from the name. */
+export function TwiggyMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden className={cn("size-8", className)}>
+      <rect width="32" height="32" rx="9" fill="#0b6b47" />
+      <path d="M16 26V13" stroke="#ffc247" strokeWidth="2.400" strokeLinecap="round" />
+      <path d="M16 15C9.500 15.500 6.500 12 6 6.500 12.500 6 16 9 16 15Z" fill="#fff" />
+      <path d="M16.500 20c5.500.4 8.600-2.300 9.300-7.500-5.700-.5-9.300 2.300-9.300 7.500Z" fill="#a7e3c3" />
+    </svg>
+  );
+}

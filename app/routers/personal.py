@@ -12,10 +12,10 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app.cities import CITY_CENTRES, find_city
+from app.cities import CITY_CENTRES, locate_city, nearest_served
 from app.deps import CurrentUser, DbSession, Now
 from app.errors import ApiError
-from app.models import Diet, Dish, Restaurant
+from app.models import Diet, Dish, Order, OrderItem, OrderStatus, Restaurant
 from app.routers.restaurants import (
     PageParams, RestaurantFilters, find_restaurants, load_restaurant, text_match,
 )
@@ -87,13 +87,21 @@ def search_for_me(
 ) -> PersonalResults:
     """Open restaurants with at least one dish that is safe, affordable and fast enough."""
     limits = Restrictions.of(user)
-    home = find_city(user.city) if user.city else None
-    city = find_city(f.location) if f.location else home
-    if city is None:
+    home = locate_city(user.city) if user.city else None
+    wanted = locate_city(f.location) if f.location else home
+    if wanted and not wanted.served:
+        near = nearest_served(wanted)
+        raise ApiError(
+            422, "UNSUPPORTED_LOCATION",
+            f"No restaurants deliver in {wanted.name} yet. The nearest cities with restaurants are "
+            f"{', '.join(near)}", {"city": wanted.name, "nearest": near, "cities": list(CITY_CENTRES)},
+        )
+    if wanted is None:
         code = "UNSUPPORTED_LOCATION" if f.location else "LOCATION_REQUIRED"
         raise ApiError(422, code, f"Choose one of these cities: {', '.join(CITY_CENTRES)}",
                        {"cities": list(CITY_CENTRES)})
-    point = delivery_point(user) if city == home else None
+    city = wanted.name
+    point = delivery_point(user) if wanted == home else None
     lat, lng, source = point or (*CITY_CENTRES[city], "city_centre")
 
     budget = f.max_budget if f.max_budget is not None else limits.default_budget
@@ -147,3 +155,39 @@ def menu_for_me(restaurant_id: str, user: CurrentUser, db: DbSession, now: Now) 
         city=restaurant.city, is_open=is_open, items=[DishOut.model_validate(d) for d in safe],
         hidden_dishes=available - len(safe),
     )
+
+
+class UsualDish(BaseModel):
+    restaurant_id: str
+    restaurant_name: str
+    dish_id: str
+    name: str
+    price: Money
+    times_ordered: int
+    usual_quantity: int
+    city: str
+
+
+@router.get("/usuals")
+def my_usuals(user: CurrentUser, db: DbSession) -> list[UsualDish]:
+    """What this user orders most, for "my usual". Only dishes that are still safe and on the menu."""
+    times = func.count(OrderItem.id).label("times")
+    quantity = func.mode().within_group(OrderItem.quantity).label("quantity")
+    rows = db.execute(
+        select(Dish, Restaurant, times, quantity)
+        .join(OrderItem, OrderItem.dish_id == Dish.id)
+        .join(Order, Order.id == OrderItem.order_id)
+        .join(Restaurant, Restaurant.id == Dish.restaurant_id)
+        .where(Order.user_id == user.id, Order.status != OrderStatus.CANCELLED,
+               Dish.is_available, *Restrictions.of(user).conditions())
+        .group_by(Dish.id, Restaurant.id)
+        .order_by(times.desc(), func.max(Order.placed_at).desc(), Dish.id)
+        .limit(8)
+    )
+    return [
+        UsualDish(
+            restaurant_id=r.id, restaurant_name=r.name, dish_id=d.id, name=d.name, price=d.price,
+            times_ordered=n, usual_quantity=q, city=r.city,
+        )
+        for d, r, n, q in rows
+    ]

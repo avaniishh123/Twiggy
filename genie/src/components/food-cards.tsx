@@ -1,9 +1,15 @@
 "use client";
-import { Clock, Flame, Plus, Star } from "lucide-react";
+import { Clock, Flame, Star } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { Card, DishCard, RestaurantCard } from "@/lib/types";
-import { rupees, words } from "@/lib/utils";
+import { suits } from "@/lib/food-rules";
+import { cn, rupees } from "@/lib/utils";
+import { AddButton } from "./add-button";
+import { DishPicture } from "./dish-picture";
 import { FoodMark } from "./marks";
+import { allergenText } from "./menu-list";
+import { useShop } from "./shop";
 import type { Genie } from "./use-genie";
 
 export const FoodCards = ({ cards, genie }: { cards: Card[]; genie: Genie }) => (
@@ -22,15 +28,17 @@ const Rating = ({ value }: { value: number }) => (
 const Eta = ({ minutes }: { minutes: number }) => <span className="flex items-center gap-1"><Clock aria-hidden className="size-3.5" />{minutes} min</span>;
 
 function Dish({ dish, genie }: { dish: DishCard; genie: Genie }) {
-  const allergens = dish.allergens === null ? "Allergens not known" : dish.allergens.length ? `Contains ${dish.allergens.map(words).join(", ")}` : "No allergens recorded";
+  const { profile } = useShop();
+  const fits = suits({ ...dish, food_type: dish.dietary_classification }, profile?.diet_preference ?? null);
   return (
     <>
-      <div className="flex gap-2">
+      <div className={cn("flex gap-2", !fits && "opacity-60")}>
         <FoodMark type={dish.dietary_classification} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h3 className="leading-snug font-semibold">{dish.name}</h3>
           <p className="text-sm text-subtle">{dish.restaurant_name}</p>
         </div>
+        <DishPicture name={dish.name} className="size-16" />
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm">
         {dish.rating !== null && <Rating value={dish.rating} />}
@@ -41,10 +49,11 @@ function Dish({ dish, genie }: { dish: DishCard; genie: Genie }) {
         </span>
         {dish.jain_friendly && <span>Jain-friendly</span>}
       </div>
-      <p className="mt-1.5 mb-3 text-[13px] text-subtle">{allergens}</p>
+      <p className="mt-1.5 mb-3 text-[13px] text-subtle">{allergenText(dish.allergens)}</p>
+      {!fits && <p className="mb-3 rounded-lg bg-marigold-soft px-3 py-2 text-[13px]">This was found before you changed your food preferences. It doesn't fit them now.</p>}
       <div className="mt-auto flex items-center justify-between">
         <span className="tabular text-lg font-semibold">{rupees(dish.price)}</span>
-        <Button size="sm" variant="outline" disabled={genie.cartBusy || genie.streaming} aria-label={`Add ${dish.name} to cart`} onClick={() => void genie.changeCart(dish.dish_id, 1, "add")}><Plus /> Add</Button>
+        <AddButton dishId={dish.dish_id} name={dish.name} price={dish.price} disabled={!fits || genie.streaming} />
       </div>
     </>
   );
@@ -53,7 +62,7 @@ function Dish({ dish, genie }: { dish: DishCard; genie: Genie }) {
 function Restaurant({ restaurant: r, genie }: { restaurant: RestaurantCard; genie: Genie }) {
   return (
     <>
-      <h3 className="leading-snug font-semibold">{r.name}</h3>
+      <h3 className="leading-snug font-semibold"><Link href={`/restaurants/${r.restaurant_id}`} className="hover:underline">{r.name}</Link></h3>
       <p className="text-sm text-subtle">{r.cuisine} in {r.city}</p>
       <div className="mt-2.5 mb-3 flex items-center gap-3.5 text-sm">
         <Rating value={r.rating} />
