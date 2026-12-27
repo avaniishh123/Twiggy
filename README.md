@@ -54,7 +54,8 @@ For MCP clients and automated tests, `POST /api/eval/token` makes a fresh user a
 | G3 | Order updates pushed into the chat (SSE) | Done |
 | Bonus | Hinglish; suggestions by time of day | Done |
 | Bonus | Voice in and out | Built, not yet tried with a real microphone |
-| Bonus | Group orders by link; suggestions by weather | Not built |
+| Bonus | Suggestions by weather, on the home page and in Genie | Done |
+| Bonus | Group orders by link | Not built |
 
 ## Install
 
@@ -153,6 +154,9 @@ work on Genie itself, `npm run dev` reloads after every change.
 - **Address in the chat:** Genie saves a city or address that the user types, or shows a small form when it needs one.
 - **Order tracking:** each new status is pushed into the chat and shows up on the other pages.
 - **"My usual from ..."** works from the user's own orders.
+- **Weather:** the home page shows dishes that suit the weather in the city, and Genie answers "What suits the weather right now?".
+  The weather comes from [Open-Meteo](https://open-meteo.com/) (free for non-commercial use, CC BY 4.0). Only the city's
+  position is sent. If it does not answer, the suggestions are left out.
 - **Voice:** the microphone fills the message box, and the user sends it, so a misheard "yes" orders nothing. Genie can
   read answers aloud. Both use the browser's own speech functions, so the microphone button only shows up in browsers
   that have them, such as Chrome and Edge. Chrome sends the sound to Google for that.
@@ -189,6 +193,7 @@ All three parts read the one `.env` file. [.env.example](.env.example) lists eve
 | `GENIE_TURNS_PER_MINUTE` | 20 | Messages per user |
 | `GENIE_EVAL_LOGIN` | false | Test profiles on the sign-in page |
 | `MCP_URL` | http://127.0.0.1:3333/mcp | Where Genie finds the MCP server |
+| `WEATHER_URL` | Open-Meteo | Where Genie asks for the weather. No key needed |
 | `MCP_SESSION_IDLE_MINUTES`, `MCP_MAX_SESSIONS` | 30, 1000 | Limits for open sessions |
 
 To put the MCP server on the internet, set `MCP_HOST=0.0.0.0` and add its public host name to
@@ -346,7 +351,7 @@ cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
 cd ..\genie
-npm test                           # builds, then 162 tests. Needs mcp-server built
+npm test                           # builds, then 169 tests. Needs mcp-server built
 npm run typecheck
 ```
 
@@ -486,7 +491,7 @@ Two different uses of AI: a model that runs inside the product, and assistants t
 
 ## Next steps
 
-- Group orders through a shared link, and suggestions that follow the weather. Neither is built.
+- Group orders through a shared link.
 - Real restaurants and payments. Orders and their progress are simulated.
 - Try Cursor and Claude Desktop, and host the app.
 - Move sessions and waiting previews out of memory, so that more than one process can run.

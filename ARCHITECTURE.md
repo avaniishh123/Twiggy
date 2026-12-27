@@ -219,6 +219,7 @@ than that, on purpose, so that a demo does not take an hour.
 | `genie/src/server/agent/prompt.ts`, `cards.ts` | The system prompt; dish and restaurant cards |
 | `genie/src/server/agent/address.ts` | Decides whether the user really typed an address before it is saved |
 | `genie/src/server/agent/friendly.ts` | Turns every error code into words for the user |
+| `genie/src/server/weather.ts` | Weather of a city, kept for 20 minutes, and the dishes that suit it |
 | `genie/src/server/viewer.ts` | Who looks at a page, which city they browse, which food fits them |
 | `genie/src/app/(shop)/`, `genie/`, `welcome/`, `login/` | The pages |
 | `genie/src/app/api/` | The routes the browser uses |

@@ -11,6 +11,7 @@ import { readYes } from "./confirm";
 import { friendlyFailure, friendlyRefusal } from "./friendly";
 import { clearPending, getPending, type Pending, setPending, viewOf } from "./pending";
 import { SYSTEM_PROMPT } from "./prompt";
+import { asksAboutWeather, getWeather, type Weather, WEATHER_DISHES } from "@/server/weather";
 import { ToolRunner, toolsForModel, type TurnContext } from "./tools";
 
 const MAX_STEPS = 12;
@@ -92,10 +93,13 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
       const [profile, orders, usuals, cities] = await Promise.all([
         getProfile(token), getOrders(token, 3), getUsuals(token).catch(() => []), getCities().catch(() => []),
       ]);
-      const served = cities.find((c) => c.name === profile.city)?.served ?? null;
+      const home = cities.find((c) => c.name === profile.city);
+      const served = home?.served ?? null;
+      const about = cities.find((c) => c.served && input.text.toLowerCase().includes(c.name.toLowerCase())) ?? home;
+      const weather = about && asksAboutWeather(input.text) ? await getWeather(about) : null;
       transcript.push({
         role: "user",
-        parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) }],
+        parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) + weatherNote(about?.name, weather) }],
       });
       const tools = toolsForModel(await mcp.tools());
       await think({ transcript, turnStart, tools, runner, ctx, usage, signal, say, reply });
@@ -298,6 +302,16 @@ function catalogOf(transcript: Message[]): Catalog {
 }
 
 /** Facts for the model. No name, email or street address: it does not need them. */
+/** What the weather is and which dishes suit it. Whether one can be had is for the search to say. */
+function weatherNote(city: string | undefined, weather: Weather | null): string {
+  if (!city || !weather) return "";
+  const { mood, sky, temperature, feels_like } = weather;
+  return `\n<app_note>
+Weather in ${city} now: ${sky}, ${temperature}°C, feels like ${feels_like}°C. Dishes that suit it: ${WEATHER_DISHES[mood].join(", ")}.
+If the user asks what suits the weather, that is a real direction: mention the weather in a few words, search for one or two of these dishes that fit their diet, and recommend what the search finds. Do not touch the cart unless they ask to order.
+</app_note>`;
+}
+
 function appState(profile: Profile, served: boolean | null, cart: Cart, orders: Order[], usuals: Usual[], pending: Pending | undefined): string {
   const pref = profile.diet_preference;
   const state = {

@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { type FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { cravings } from "@/lib/ideas";
+import { cravings, WEATHER_IDEA } from "@/lib/ideas";
 import type { ChatMessage, Profile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { GenieMark } from "./marks";
@@ -24,7 +24,10 @@ export function Chat({ genie, profile, details, onEditDiet }: { genie: Genie; pr
   const { news } = useShop();
   const [notes, setNotes] = useState<(OrderNews & { after: string | undefined })[]>([]);
   const [ideas, setIdeas] = useState<string[]>([]);
-  useEffect(() => setIdeas([...cravings(new Date().getHours()), "Where is my order?"]), []);
+  useEffect(() => {
+    const [first, , hinglish] = cravings(new Date().getHours());
+    setIdeas([first!, hinglish!, WEATHER_IDEA, "Where is my order?"]);
+  }, []);
   const lastId = messages.at(-1)?.id;
   const lastSeen = useRef(lastId);
   lastSeen.current = lastId;
