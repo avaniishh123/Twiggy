@@ -4,9 +4,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select, text
 
+from app.config import Settings
 from app.db import SessionLocal
 from app.models import Dish, OpeningHours, Restaurant
-from scripts.seed import SeedError, load, seed
+from scripts.seed import (
+    DEMO_ACCOUNTS, DEMO_PASSWORD, SeedError, load, seed, seed_demo_accounts,
+)
 
 DATA = Path("data")
 
@@ -73,3 +76,22 @@ def test_csv_is_used_when_there_is_no_json(tmp_path):
     assert run(tmp_path)["dishes"] == 3000
     with pytest.raises(SeedError, match="does not exist"):
         run(tmp_path / "nowhere")
+
+
+def test_demo_accounts_can_sign_in_and_are_put_back(client):
+    for _ in range(2):  # a second start must not fail or make them twice
+        with SessionLocal.begin() as db:
+            seed_demo_accounts(db)
+        for email, *_ in DEMO_ACCOUNTS:
+            login = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            assert client.get("/api/me", headers=headers).json()["name"].startswith("Demo")
+            changed = client.patch("/api/me", json={"name": "Someone"}, headers=headers)
+            assert changed.status_code == 200
+
+
+@pytest.mark.parametrize("given", ["postgres://u:p@h/d", "postgresql://u:p@h/d", "postgresql+psycopg://u:p@h/d"])
+def test_any_postgres_address_uses_our_driver(given):
+    settings = Settings(database_url=given, jwt_secret="x" * 32)
+    assert settings.database_url == "postgresql+psycopg://u:p@h/d"

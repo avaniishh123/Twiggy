@@ -15,8 +15,46 @@ Browser ──▶ Genie :3000 ──POST /mcp, bearer token──▶ MCP server 
                  └──▶ Gemini API
 ```
 
+**Live app:** _not hosted yet. The address goes here, see [Deploy](#deploy)._ The same address serves the web app,
+`/mcp` and `POST /api/eval/token`.
+
+[Test logins](#test-logins) · [Feature status](#feature-status) · [Setup](#install) · [MCP](#the-mcp-endpoint) ·
+[Evaluation](#evaluation) · [Deploy](#deploy) · [AI usage log](#ai-usage-log) · [Architecture](ARCHITECTURE.md)
+
 The MCP server translates and the Commerce API decides. Every diet, allergen, budget and confirmation
 rule runs in the API, so no client can go around it. [ARCHITECTURE.md](ARCHITECTURE.md) explains why.
+
+## Test logins
+
+| Email | Password | Profile |
+| --- | --- | --- |
+| `veg@twiggy.demo` | `twiggy-demo` | Vegetarian, allergic to peanuts, Hyderabad, budget ₹500 |
+| `jain@twiggy.demo` | `twiggy-demo` | Jain, Mumbai, budget ₹600 |
+| `nonveg@twiggy.demo` | `twiggy-demo` | Eats everything, Bengaluru, budget ₹3,000, for trying the second question above ₹2,000 |
+
+These passwords are public on purpose. The accounts exist only where `DEMO_ACCOUNTS=true`, which is set for the hosted app.
+For a local copy, put it in `.env` and run `python -m scripts.seed`. Everyone shares them, and each start puts their
+profiles back. Anyone can also create an account of their own.
+
+For MCP clients and automated tests, `POST /api/eval/token` makes a fresh user and returns a token: see
+[Get a test token](#get-a-test-token). **Most restaurants are closed at night**, and none takes orders between 02:00 and 10:00 IST.
+
+## Feature status
+
+| | Feature | Status |
+| --- | --- | --- |
+| M1 | Sign-up, login, profile with address, diet, allergens, budget; carts and orders per user | Done |
+| M2 | Search filters, delivery time, menus, carts, order simulator, closed restaurants refused | Done |
+| M3 | MCP server with the eight tools, typed schemas, token per user, confirmation id | Done. Tried with MCP Inspector, not with Cursor or Claude Desktop |
+| M4 | Genie: several turns, one clarifying question, preview and "yes" before an order | Done |
+| M5 | Allergens, diet, ₹2,000 rule and prompt injection handled in code | Done |
+| M6 | Evaluation script with real Gemini, 61 cases | Done, [58 of 61 passed](#evaluation) |
+| G1 | Streamed replies with a trace of the tool calls | Done |
+| G2 | "Your usual" from past orders | Done |
+| G3 | Order updates pushed into the chat (SSE) | Done |
+| Bonus | Hinglish; suggestions by time of day | Done |
+| Bonus | Voice in and out | Built, not yet tried with a real microphone |
+| Bonus | Group orders by link; suggestions by weather | Not built |
 
 ## Install
 
@@ -140,6 +178,7 @@ All three parts read the one `.env` file. [.env.example](.env.example) lists eve
 | `TAX_PERCENT`, `DELIVERY_FEE` | 0, 0 | The dataset has neither, so both start at zero |
 | `CANCEL_CUTOFF_STATUS` | ACCEPTED | Last status in which a user can cancel |
 | `EVAL_TOKEN_ENABLED` | true | Turns `POST /api/eval/token` on or off |
+| `DEMO_ACCOUNTS` | false | The seed script also makes the three [test logins](#test-logins) |
 | `COMMERCE_API_URL` | http://127.0.0.1:8000 | Where the MCP server finds the API |
 | `MCP_HOST`, `MCP_PORT` | 127.0.0.1, 3333 | Where the MCP server listens |
 | `MCP_ALLOWED_HOSTS` | empty | Public host names of the MCP server. localhost always works |
@@ -302,7 +341,7 @@ token could have skipped the confirmation by calling the API directly.
 
 ```powershell
 . .\load_env.ps1
-.venv\Scripts\python -m pytest     # 150 tests of the API and its rules
+.venv\Scripts\python -m pytest     # 154 tests of the API and its rules
 cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
@@ -310,6 +349,8 @@ cd ..\genie
 npm test                           # builds, then 162 tests. Needs mcp-server built
 npm run typecheck
 ```
+
+GitHub Actions runs all of these for every pull request, and builds and checks the hosted image too.
 
 Genie's tests use the real API, database and MCP server. Only the language model is replaced, by a small
 server that speaks the Gemini API's protocol, so they are free and need no key.
@@ -375,16 +416,50 @@ tells what was checked instead.
 
 ## Deploy
 
-`docker-compose.prod.yml` starts everything on one server, with test logins and manual order steps turned
-off. **It has not been run yet**, because no Docker was available: only its syntax and Genie's standalone
-build were checked. Twiggy is not deployed anywhere.
+The [Dockerfile](Dockerfile) puts everything into one image, so one address serves the web app, `/mcp` and
+`/api/eval/token`. It works on any host that runs a container. It needs PostgreSQL and three settings: `DATABASE_URL`,
+`JWT_SECRET` and `GEMINI_API_KEY`. The first start creates the tables and loads the dataset.
 
-1. Set `POSTGRES_PASSWORD`, `JWT_SECRET` and `GEMINI_API_KEY` in `.env` on the server.
-2. `docker compose -f docker-compose.prod.yml up -d --build`
-3. Put a proxy with HTTPS in front of port 3000. It must set `X-Forwarded-Proto` and not buffer responses.
+**Render, with the free plan** ([render.yaml](render.yaml) has all settings):
 
-Browsers only talk to Genie's own address, so CORS stays closed. Logs are JSON lines without tokens,
-addresses or messages. An error monitor can collect them, or be called from `genie/src/instrumentation.ts`.
+1. In the [Render dashboard](https://dashboard.render.com/blueprints), choose **New > Blueprint** and pick this repository.
+2. Paste the Gemini key when it asks for `GEMINI_API_KEY`. Render makes the database and `JWT_SECRET` itself.
+3. When it is live, check it from any computer: `node deploy/check.mjs https://your-address`
+4. Open the address in an incognito window, and put it at the top of this file.
+
+The free plan [has limits](https://render.com/docs/free): the app sleeps after 15 minutes without visitors, then the next visit
+waits about a minute or more, and the free database is deleted some time after 30 days. For automated tests, open the
+address shortly before, or use a paid plan.
+
+**Your own server:** set `POSTGRES_PASSWORD`, `JWT_SECRET` and `GEMINI_API_KEY` in `.env`, then
+`docker compose -f docker-compose.prod.yml up -d --build`. Put a proxy with HTTPS in front of port 3000 that sets
+`X-Forwarded-Proto` and does not buffer.
+
+Both turn on `EVAL_TOKEN_ENABLED` and `DEMO_ACCOUNTS`, because testers need them. Set them to `false` afterwards. The free
+Gemini tier answers 15 requests a minute and 500 a day for all visitors together. MCP clients do not use it.
+
+Logs are JSON lines without tokens, addresses or messages. An error monitor can collect them, or be called from
+`genie/src/instrumentation.ts`.
+
+## AI usage log
+
+Two different uses of AI: a model that runs inside the product, and assistants that helped to build it.
+
+| When | Tool | Used for |
+| --- | --- | --- |
+| In the product | Google Gemini Flash-Lite | Genie's language model. It chooses tools and writes answers. Rules, prices and confirmations are code |
+| 23 December 2026 | Claude Code | Commerce API, database, dataset import, tests |
+| 25 December 2026 | Claude Code | MCP server, confirmation flow, guardrails, first version of Genie, evaluation script |
+| 25–26 December 2026 | Claude Code | Change of Genie's model from Claude to Gemini, fixes after the first evaluation |
+| 27 December 2026 | Claude Code | Test scripts, redesign of the web app, longer evaluation conversations, hosting files, documents |
+| 27 December 2026 | Kiro | Local test runs and reports |
+
+- **How:** Avanish gave the brief, the priorities and the decisions, such as the switch to Gemini. Claude Code wrote most of
+  the code, the tests and the documents from that. Its commits have a `Co-Authored-By: Claude` line.
+- **How it was checked:** automated tests against a real database, MCP Inspector, a browser, and an evaluation with the real
+  model. Failures are reported above and were not removed.
+- **Pictures:** the dish drawings are SVG code written with Claude Code. No image generator was used.
+- **Data:** restaurants, dishes and the 40 intents come from the brief. The city list was written with Claude Code.
 
 ## Known limitations
 
@@ -413,5 +488,5 @@ addresses or messages. An error monitor can collect them, or be called from `gen
 
 - Group orders through a shared link, and suggestions that follow the weather. Neither is built.
 - Real restaurants and payments. Orders and their progress are simulated.
-- Try Cursor and Claude Desktop, and run `docker-compose.prod.yml` once on a real server.
+- Try Cursor and Claude Desktop, and host the app.
 - Move sessions and waiting previews out of memory, so that more than one process can run.

@@ -115,6 +115,6 @@ These are safe to commit and will help others with Windows setups.
 ## PostgreSQL Configuration
 - **Port**: 5433
 - **Username**: postgres
-- **Password**: twiggy
+- **Password**: your own, only in `.env`
 - **Databases**: twiggy (main), twiggy_test (tests)
-- **Connection String**: `postgresql+psycopg://postgres:twiggy@localhost:5433/twiggy`
+- **Connection String**: `postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5433/twiggy`

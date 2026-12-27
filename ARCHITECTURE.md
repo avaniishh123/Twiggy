@@ -1,21 +1,24 @@
 # Architecture
 
+```mermaid
+flowchart TD
+  B[Browser] -->|HTTPS, cookie| P
+  C[Claude Desktop, Cursor, MCP Inspector, automated tests] -->|"/mcp, bearer token"| P
+  subgraph one[One container]
+    P["deploy/start.mjs: one public port"]
+    P -->|everything else| G["Genie and web app (genie/, Next.js)"]
+    P -->|"/mcp, /api/eval/token"| M["MCP server (mcp-server/, TypeScript): translates, no rules"]
+    G -->|"/mcp, the user's token"| M
+    G -->|login, profile, history, pages| A
+    M -->|the same token| A["Commerce API (app/, FastAPI): every rule and decision"]
+  end
+  G -->|chat| L[Gemini API]
+  A -->|SQL| D[(PostgreSQL)]
 ```
-Browser ──▶ Genie (genie/, Next.js) ──▶ Gemini API
-                │
-                │        Claude Desktop, Cursor, MCP Inspector
-                ▼                │
-        ┌────────────────────────┘
-        │  POST /mcp   Authorization: Bearer <token>
-        ▼
-MCP server (mcp-server/, TypeScript)          translates, holds no business rules, no database access
-        │  HTTP        the same bearer token
-        ▼
-Commerce API (app/, FastAPI)                  every rule and every decision
-        │  SQL
-        ▼
-PostgreSQL                                    transactions, row locks, unique constraints
-```
+
+On a developer's computer the three parts run in three terminals, without `start.mjs`. In the container it passes each part
+only the secrets it needs: the database address and `JWT_SECRET` go to the API, the Gemini key to Genie, and none to the
+MCP server. If one part stops, the container stops, and the host starts it again.
 
 **Why two services.** Day 1 already had a tested Python API. The MCP server is a separate Node.js
 service, so it can use the official TypeScript SDK without a rewrite.
@@ -39,6 +42,72 @@ server could be skipped by calling the API directly.
 | `mcp-server/src/tools/` | The eight tools. `define.ts` adds identity, errors and logging to all of them |
 | `mcp-server/src/schemas.ts` | Output schemas. They also decide what an agent never sees |
 | `mcp-server/src/commerceClient.ts` | The only code that talks to the API |
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o| diet_preferences : has
+  users ||--o| carts : "one cart"
+  users ||--o{ orders : places
+  users ||--o{ order_confirmations : "previews"
+  users ||--o{ conversations : "chats"
+  restaurants ||--o{ opening_hours : opens
+  restaurants ||--o{ dishes : offers
+  restaurants |o--o{ carts : "one per cart"
+  restaurants ||--o{ orders : cooks
+  carts ||--o{ cart_items : holds
+  dishes ||--o{ cart_items : in
+  orders ||--|{ order_items : "copied name and price"
+  dishes ||--o{ order_items : was
+  orders ||--|{ order_status_history : "every change"
+  orders |o--o| order_confirmations : "used once"
+  users { uuid id PK
+    string email UK
+    string password_hash "Argon2id"
+    string city
+    string address }
+  diet_preferences { uuid user_id PK
+    string diet "veg jain eggetarian nonveg"
+    array allergens
+    decimal default_budget }
+  dishes { string id PK
+    string food_type "veg egg nonveg"
+    bool jain_friendly
+    array allergens "NULL means unknown"
+    int spice_level
+    decimal price
+    int prep_minutes }
+  orders { uuid id PK
+    string status
+    decimal total "checked: adds up"
+    int eta_minutes }
+  order_confirmations { uuid id PK
+    string token_hash UK
+    string cart_fingerprint
+    timestamp expires_at
+    timestamp consumed_at
+    uuid order_id UK }
+```
+
+The database enforces what must never go wrong, even if the code has a bug: one cart per user, one restaurant per cart (a single
+column), one order per confirmation, known allergens only, and a total that adds up. An order copies names and prices, so a
+later menu change does not rewrite it. All tables are in `app/models.py`, their changes in `alembic/versions/`.
+
+## Trade-offs
+
+| Decision | What it gives | What it costs |
+| --- | --- | --- |
+| Rules in the API, not in the MCP server or the prompt | No client can go around them | Each tool call is one more network step |
+| Separate MCP server in TypeScript | The official SDK, and Genie uses the same tools as everyone else | Two languages in one project |
+| Token checked with the API on every MCP request | A deleted user is out at once | One extra request per call |
+| Confirmation id kept from the model | A model cannot confirm by itself | Genie needs its own code to understand a yes |
+| Unknown allergens are refused | Safe for people with allergies | Some harmless dishes would be hidden |
+| Gemini Flash-Lite | Free tier, fast | Sometimes repeats searches or answers vaguely, so code limits and checks it |
+| Previews and MCP sessions in memory | Simple, no Redis | One process only, and a restart needs a new preview |
+| All parts in one container | One address, free hosting is enough, nothing else is public | The parts cannot be scaled separately |
+| Order updates by looking at the database every 2 seconds | No message broker | Does not suit thousands of open pages |
+| Drawn pictures and CSS 3D | No licences, small download | No real photos |
 
 ## Authentication
 

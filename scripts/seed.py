@@ -22,9 +22,20 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.cities import CITY_CENTRES
+from app.config import get_settings
 from app.db import SessionLocal
-from app.models import Dish, FoodType, OpeningHours, Restaurant
+from app.models import Diet, DietPreference, Dish, FoodType, OpeningHours, Restaurant, User
 from app.schemas import Allergen
+from app.security import hash_password
+
+# Public on purpose: these are the test logins in the README. They exist only with DEMO_ACCOUNTS=true.
+DEMO_PASSWORD = "twiggy-demo"
+DEMO_ACCOUNTS = [
+    ("veg@twiggy.demo", "Demo Veg", "Hyderabad", Diet.VEG, ["peanut"], 500),
+    ("jain@twiggy.demo", "Demo Jain", "Mumbai", Diet.JAIN, [], 600),
+    ("nonveg@twiggy.demo", "Demo Nonveg", "Bengaluru", Diet.NONVEG, [], 3000),
+]
 
 # The dataset has no category column, but menus need one. Its 3,000 dishes are 45 base dishes plus
 # a size such as "(Large)", so each base dish is given a category by hand.
@@ -184,6 +195,20 @@ def seed(
     return counts
 
 
+def seed_demo_accounts(db: Session) -> None:
+    """Every start puts the profiles back, because anyone can sign in and change them."""
+    for email, name, city, diet, allergens, budget in DEMO_ACCOUNTS:
+        user = db.scalar(select(User).where(User.email == email))
+        if not user:
+            user = User(email=email, password_hash=hash_password(DEMO_PASSWORD))
+            db.add(user)
+        user.name, user.city, user.address = name, city, f"12 Demo Street, {city}"
+        user.lat, user.lng = CITY_CENTRES[city]
+        prefs = user.diet_preference or DietPreference()
+        prefs.diet, prefs.allergens, prefs.default_budget = diet, allergens, budget
+        user.diet_preference = prefs
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed the Twiggy database")
     parser.add_argument("--data", type=Path, default=Path("data"))
@@ -192,6 +217,8 @@ def main() -> int:
     try:
         with SessionLocal.begin() as db:
             counts = seed(db, args.data, file_format=args.format)
+            if get_settings().demo_accounts:
+                seed_demo_accounts(db)
     except SeedError as e:
         print(f"SEED FAILED: {e}", file=sys.stderr)
         return 1
