@@ -441,6 +441,26 @@ Gemini tier answers 15 requests a minute and 500 a day for all visitors together
 Logs are JSON lines without tokens, addresses or messages. An error monitor can collect them, or be called from
 `genie/src/instrumentation.ts`.
 
+## AI usage log
+
+Two different uses of AI: a model that runs inside the product, and assistants that helped to build it.
+
+| When | Tool | Used for |
+| --- | --- | --- |
+| In the product | Google Gemini Flash-Lite | Genie's language model. It chooses tools and writes answers. Rules, prices and confirmations are code |
+| 23 December 2026 | Claude Code | Commerce API, database, dataset import, tests |
+| 25 December 2026 | Claude Code | MCP server, confirmation flow, guardrails, first version of Genie, evaluation script |
+| 25–26 December 2026 | Claude Code | Change of Genie's model from Claude to Gemini, fixes after the first evaluation |
+| 27 December 2026 | Claude Code | Test scripts, redesign of the web app, longer evaluation conversations, hosting files, documents |
+| 27 December 2026 | Kiro | Local test runs and reports |
+
+- **How:** Avanish gave the brief, the priorities and the decisions, such as the switch to Gemini. Claude Code wrote most of
+  the code, the tests and the documents from that. Its commits have a `Co-Authored-By: Claude` line.
+- **How it was checked:** automated tests against a real database, MCP Inspector, a browser, and an evaluation with the real
+  model. Failures are reported above and were not removed.
+- **Pictures:** the dish drawings are SVG code written with Claude Code. No image generator was used.
+- **Data:** restaurants, dishes and the 40 intents come from the brief. The city list was written with Claude Code.
+
 ## Known limitations
 
 - **Restaurants exist in six cities only**, because the dataset has no others. The list of 341 cities has the capitals,
