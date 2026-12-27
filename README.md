@@ -55,7 +55,7 @@ For MCP clients and automated tests, `POST /api/eval/token` makes a fresh user a
 | Bonus | Hinglish; suggestions by time of day | Done |
 | Bonus | Voice in and out | Built, not yet tried with a real microphone |
 | Bonus | Suggestions by weather, on the home page and in Genie | Done |
-| Bonus | Group orders by link | Not built |
+| Bonus | Group orders by link: friends add dishes, the host orders | Done, in the web app |
 
 ## Install
 
@@ -154,6 +154,10 @@ work on Genie itself, `npm run dev` reloads after every change.
 - **Address in the chat:** Genie saves a city or address that the user types, or shows a small form when it needs one.
 - **Order tracking:** each new status is pushed into the chat and shows up on the other pages.
 - **"My usual from ..."** works from the user's own orders.
+- **Order with friends:** the button on a menu page or in the cart makes an invite link. Friends sign in and pick their
+  own dishes, and the list updates for everyone within seconds. Each dish must suit the diet and allergies of the friend
+  and of the host. The host closes the list, sees the usual preview and confirms. Friends then see how the order goes.
+  Genie and the MCP tools can explain or order the host's cart, but cannot start a group order.
 - **Weather:** the home page shows dishes that suit the weather in the city, and Genie answers "What suits the weather right now?".
   The weather comes from [Open-Meteo](https://open-meteo.com/) (free for non-commercial use, CC BY 4.0). Only the city's
   position is sent. If it does not answer, the suggestions are left out.
@@ -346,12 +350,12 @@ token could have skipped the confirmation by calling the API directly.
 
 ```powershell
 . .\load_env.ps1
-.venv\Scripts\python -m pytest     # 154 tests of the API and its rules
+.venv\Scripts\python -m pytest     # 163 tests of the API and its rules
 cd mcp-server
 npm test                           # 44 tests through a real MCP client, server, API and database
 npm run typecheck
 cd ..\genie
-npm test                           # builds, then 169 tests. Needs mcp-server built
+npm test                           # builds, then 173 tests. Needs mcp-server built
 npm run typecheck
 ```
 
@@ -456,7 +460,7 @@ Two different uses of AI: a model that runs inside the product, and assistants t
 | 23 December 2026 | Claude Code | Commerce API, database, dataset import, tests |
 | 25 December 2026 | Claude Code | MCP server, confirmation flow, guardrails, first version of Genie, evaluation script |
 | 25–26 December 2026 | Claude Code | Change of Genie's model from Claude to Gemini, fixes after the first evaluation |
-| 27 December 2026 | Claude Code | Test scripts, redesign of the web app, longer evaluation conversations, hosting files, documents |
+| 27 December 2026 | Claude Code | Test scripts, redesign of the web app, longer evaluation conversations, hosting files, weather, group orders, documents |
 | 27 December 2026 | Kiro | Local test runs and reports |
 
 - **How:** Avanish gave the brief, the priorities and the decisions, such as the switch to Gemini. Claude Code wrote most of
@@ -485,13 +489,14 @@ Two different uses of AI: a model that runs inside the product, and assistants t
   Travel is straight-line distance × 1.3 at 20 km/h.
 - The dataset has no taxes, fees or stock counts. Unknown allergens do not occur in it either, but the
   rule for them is built and tested.
+- A group order has one bill, which the host pays. A link works for 12 hours, for up to 20 people. Because only dishes
+  that suit the host are shown, a friend can guess something about the host's diet from what is missing.
 - No rate limiting outside Genie, and no way to revoke a single token. `POST /api/eval/token` lets anyone create test
   users, so turn it off after the evaluation.
 - Sessions are kept in memory. Run one MCP server process, or send each client to the same one.
 
 ## Next steps
 
-- Group orders through a shared link.
 - Real restaurants and payments. Orders and their progress are simulated.
 - Try Cursor and Claude Desktop, and host the app.
 - Move sessions and waiting previews out of memory, so that more than one process can run.

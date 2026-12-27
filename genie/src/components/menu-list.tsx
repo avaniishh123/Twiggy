@@ -1,18 +1,19 @@
 "use client";
 import { Flame, Search, Star } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { leaveForGenie } from "@/lib/handoff";
 import type { BrowseDish } from "@/lib/types";
 import { rupees, words } from "@/lib/utils";
 import { AddButton } from "./add-button";
 import { DishPicture } from "./dish-picture";
+import { FriendsButton } from "./friends-button";
 import { FoodMark } from "./marks";
 import { Button } from "./ui/button";
 
 export const allergenText = (a: string[] | null) => (a === null ? "Allergens not known" : a.length ? `Contains ${a.map(words).join(", ")}` : "No allergens recorded");
 
-export function MenuList({ dishes, cuisine, open, restaurant }: { dishes: BrowseDish[]; cuisine: string; open: boolean; restaurant: string }) {
+export function MenuList({ dishes, cuisine, open, restaurant, restaurantId, control }: { dishes: BrowseDish[]; cuisine: string; open: boolean; restaurant: string; restaurantId: string; control?: (dish: BrowseDish) => ReactNode }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const shown = dishes.filter((d) => d.name.toLowerCase().includes(text.trim().toLowerCase()));
@@ -24,7 +25,7 @@ export function MenuList({ dishes, cuisine, open, restaurant }: { dishes: Browse
           <Search aria-hidden className="absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-subtle" />
           <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Search this menu" placeholder="Search this menu" className="h-10 w-full rounded-lg border bg-surface pr-3 pl-10 text-[15px] placeholder:text-subtle" />
         </label>
-        <Button variant="outline" onClick={() => { leaveForGenie({ kind: "message", text: `What should I order from ${restaurant}?` }); router.push("/genie"); }}>Let Genie choose</Button>
+        {!control && <><Button variant="outline" onClick={() => { leaveForGenie({ kind: "message", text: `What should I order from ${restaurant}?` }); router.push("/genie"); }}>Let Genie choose</Button><FriendsButton restaurantId={restaurantId} /></>}
       </div>
       {groups.length === 0 && <p className="py-12 text-center text-subtle">{dishes.length === 0 ? "Nothing on this menu fits your diet and allergies." : `No dish here matches “${text}”.`}</p>}
       {groups.map(([category, list]) => (
@@ -45,7 +46,7 @@ export function MenuList({ dishes, cuisine, open, restaurant }: { dishes: Browse
                 </div>
                 <div className="flex w-26 shrink-0 flex-col items-center gap-2.5">
                   <DishPicture name={d.name} cuisine={cuisine} className="aspect-square w-full" />
-                  <AddButton dishId={d.id} name={d.name} price={d.price} disabled={!open} />
+                  {control ? control(d) : <AddButton dishId={d.id} name={d.name} price={d.price} disabled={!open} />}
                 </div>
               </li>
             ))}

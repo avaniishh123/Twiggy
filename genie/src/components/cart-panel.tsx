@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { rupees } from "@/lib/utils";
 import { Bill } from "./order-cards";
+import { FriendsButton } from "./friends-button";
 import { DishPicture } from "./dish-picture";
 import { useShop } from "./shop";
 
@@ -55,6 +56,7 @@ export function CartPanel({ onCheckout, bare, locked }: { onCheckout: () => void
             <Bill bill={cart} />
             {cart.budget !== null && <p className="text-[13px] text-subtle">Budget for this order: {rupees(cart.budget)}</p>}
             <Button className="w-full" disabled={busy} onClick={onCheckout}>Review order</Button>
+            {cart.restaurant && <FriendsButton restaurantId={cart.restaurant.restaurant_id} className="w-full" />}
           </div>
         </>
       )}

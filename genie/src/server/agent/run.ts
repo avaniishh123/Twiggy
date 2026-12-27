@@ -99,7 +99,7 @@ export async function runTurn({ token, userId, conversation, input, emit, signal
       const weather = about && asksAboutWeather(input.text) ? await getWeather(about) : null;
       transcript.push({
         role: "user",
-        parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) + weatherNote(about?.name, weather) }],
+        parts: [{ text: input.text }, { text: appState(profile, served, cart, orders, usuals, pending) + weatherNote(about?.name, weather) + friendsNote(input.text) }],
       });
       const tools = toolsForModel(await mcp.tools());
       await think({ transcript, turnStart, tools, runner, ctx, usage, signal, say, reply });
@@ -302,6 +302,14 @@ function catalogOf(transcript: Message[]): Catalog {
 }
 
 /** Facts for the model. No name, email or street address: it does not need them. */
+/** Group orders are a page, not a tool, so the model can only point to them. */
+function friendsNote(text: string): string {
+  if (!/\bgroup (order|cart)|\b(with|for) (my )?(friends|colleagues|flatmates|roommates)\b|\bdosto\b|\b(invite|share)\b.*\b(link|friends?)\b/i.test(text)) return "";
+  return `\n<app_note>
+Twiggy has group orders. The button "Order with friends" is on each restaurant's menu page and in a cart that has food. It makes a link, and everyone who opens it picks their own dishes. The user then orders for all. You cannot make the link yourself. If the user wants others to pick for themselves, tell them about this button in one sentence. Otherwise go on as usual.
+</app_note>`;
+}
+
 /** What the weather is and which dishes suit it. Whether one can be had is for the search to say. */
 function weatherNote(city: string | undefined, weather: Weather | null): string {
   if (!city || !weather) return "";

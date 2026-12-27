@@ -39,7 +39,7 @@ export default async function Menu({ params }: { params: Promise<{ id: string }>
       </section>
       {!r.is_open && <p className="mt-4 rounded-xl bg-marigold-soft px-4 py-3 text-sm">This restaurant can&apos;t take orders until it opens. You can still read the menu.</p>}
       {hidden > 0 && <p className="mt-4 flex items-center gap-2 text-sm text-subtle"><EyeOff aria-hidden className="size-4" />{hidden} {hidden === 1 ? "dish is" : "dishes are"} hidden, because {hidden === 1 ? "it doesn't" : "they don't"} fit your diet or allergies.</p>}
-      <MenuList dishes={dishes} cuisine={r.cuisine} open={r.is_open} restaurant={r.name} />
+      <MenuList dishes={dishes} cuisine={r.cuisine} open={r.is_open} restaurant={r.name} restaurantId={r.id} />
     </div>
   );
 }

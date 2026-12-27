@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import type { BrowseDish, BrowseRestaurant, Cart, City, ConversationSummary, Order, Profile, Usual } from "@/lib/types";
+import type { BrowseDish, BrowseRestaurant, Cart, City, ConversationSummary, Group, Order, Profile, Usual } from "@/lib/types";
 import { getConfig } from "./config";
 import { GenieError, signInAgain } from "./errors";
 
@@ -132,6 +132,19 @@ export async function browseMenu(id: string, query: Query) {
   ]);
   return { restaurant, dishes: menu.items.map(({ description: __, ...d }) => d), hidden: everything.total - menu.total };
 }
+
+const groupPath = (code: string) => `/api/groups/${encodeURIComponent(code)}`;
+export const startGroup = (token: string, restaurant_id: string) => commerce<Group>(token, "POST", "/api/groups", { restaurant_id });
+export const getGroup = (token: string, code: string) => commerce<Group>(token, "GET", groupPath(code));
+export async function getGroupMenu(token: string, code: string) {
+  const menu = await commerce<{ items: (BrowseDish & { description?: string })[]; hidden_dishes: number }>(token, "GET", `${groupPath(code)}/menu`);
+  return { dishes: menu.items.map(({ description: _, ...d }) => d), hidden: menu.hidden_dishes };
+}
+export const pickForGroup = (token: string, code: string, dish: string, quantity: number) =>
+  commerce<Group>(token, "PUT", `${groupPath(code)}/dishes/${encodeURIComponent(dish)}`, { quantity });
+export const removeFromGroup = (token: string, code: string, pick: number) => commerce<Group>(token, "DELETE", `${groupPath(code)}/picks/${pick}`);
+export const closeGroup = (token: string, code: string, total: number) => commerce<Group>(token, "POST", `${groupPath(code)}/close`, { total });
+export const reopenGroup = (token: string, code: string) => commerce<Group>(token, "POST", `${groupPath(code)}/reopen`);
 
 export const getOrder = async (token: string, id: string) =>
   toOrder(await commerce<ApiOrder>(token, "GET", `/api/orders/${encodeURIComponent(id)}`));
